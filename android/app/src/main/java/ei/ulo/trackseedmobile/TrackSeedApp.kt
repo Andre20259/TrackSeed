@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -33,6 +34,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import ei.ulo.trackseedmobile.data.MockData
+import ei.ulo.trackseedmobile.data.TrackRepository
 import ei.ulo.trackseedmobile.ui.screens.AlignmentScreen
 import ei.ulo.trackseedmobile.ui.screens.CarRecognitionScreen
 import ei.ulo.trackseedmobile.ui.screens.ConeCheckScreen
@@ -72,6 +74,8 @@ private val tabs = listOf(
 
 @Composable
 fun TrackSeedApp() {
+    val context = LocalContext.current
+    val repo = remember { TrackRepository(context.applicationContext) }
     val nav = rememberNavController()
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     var cone by rememberSaveable { mutableIntStateOf(119) }
@@ -105,12 +109,13 @@ fun TrackSeedApp() {
         NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
             composable(Routes.HOME) {
                 HomeScreen(
+                    repo = repo,
                     onContinue = { nav.navigate(Routes.PLACE) },
                     onOpenTrack = { nav.navigate(Routes.track(it)) },
                     onSeeAll = { openTab(Routes.TRACKS) },
                 )
             }
-            composable(Routes.TRACKS) { TracksScreen(onOpenTrack = { nav.navigate(Routes.track(it)) }) }
+            composable(Routes.TRACKS) { TracksScreen(repo, onOpenTrack = { nav.navigate(Routes.track(it)) }) }
             composable(Routes.HISTORY) {
                 HistoryScreen(
                     sessions = sessions,
@@ -118,11 +123,12 @@ fun TrackSeedApp() {
                     onDelete = { sessions.remove(it) },
                 )
             }
-            composable(Routes.SETTINGS) { SettingsScreen() }
+            composable(Routes.SETTINGS) { SettingsScreen(repo) }
 
             composable(Routes.TRACK, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 TrackDetailScreen(
-                    track = MockData.track(entry.arguments?.getString("id")),
+                    repo = repo,
+                    id = entry.arguments?.getString("id").orEmpty(),
                     onBack = { nav.popBackStack() },
                     onStart = { nav.navigate(Routes.ALIGN) },
                 )

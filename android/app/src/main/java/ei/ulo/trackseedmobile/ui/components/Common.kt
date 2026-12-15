@@ -1,6 +1,7 @@
 package ei.ulo.trackseedmobile.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,9 +32,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.Route
+import ei.ulo.trackseedmobile.data.Cone
 import ei.ulo.trackseedmobile.data.ConeColor
-import ei.ulo.trackseedmobile.data.Track
-import ei.ulo.trackseedmobile.data.TrackType
 
 /** Large title at the top of the four main tabs. */
 @Composable
@@ -74,22 +76,36 @@ fun StatCard(value: String, label: String, modifier: Modifier = Modifier, suppor
     }
 }
 
+/** Small map of a track; without cones (a track not downloaded yet) a route icon instead. */
 @Composable
-fun TrackThumb(type: TrackType, size: Dp = 56.dp) {
+fun TrackThumb(cones: List<Cone>?, size: Dp = 56.dp) {
     Surface(Modifier.size(size), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        TrackMap(type, Modifier.fillMaxSize().padding(6.dp), dotSize = 1.6.dp)
+        if (cones.isNullOrEmpty()) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Route, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            TrackMap(cones, Modifier.fillMaxSize().padding(6.dp), dotSize = 1.6.dp)
+        }
     }
 }
 
 @Composable
-fun TrackCard(track: Track, supporting: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun TrackCard(
+    name: String,
+    supporting: String,
+    downloaded: Boolean,
+    cones: List<Cone>?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     ElevatedCard(onClick = onClick, modifier = modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
         ListItem(
-            headlineContent = { Text(track.name, style = MaterialTheme.typography.titleMedium) },
+            headlineContent = { Text(name, style = MaterialTheme.typography.titleMedium) },
             supportingContent = { Text(supporting) },
-            leadingContent = { TrackThumb(track.type) },
+            leadingContent = { TrackThumb(cones) },
             trailingContent = {
-                if (track.downloaded) {
+                if (downloaded) {
                     Icon(Icons.Filled.CheckCircle, contentDescription = "Downloaded", tint = MaterialTheme.colorScheme.primary)
                 } else {
                     Icon(Icons.Outlined.Download, contentDescription = "Not downloaded")
@@ -97,6 +113,22 @@ fun TrackCard(track: Track, supporting: String, modifier: Modifier = Modifier, o
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
+    }
+}
+
+/** A message with an optional action, e.g. "Can't reach the server … [Retry]". */
+@Composable
+fun NoticeCard(text: String, actionLabel: String? = null, modifier: Modifier = Modifier, onAction: () -> Unit = {}) {
+    Surface(
+        modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+            if (actionLabel != null) TextButton(onClick = onAction) { Text(actionLabel) }
+        }
     }
 }
 

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import ei.ulo.trackseedmobile.data.ConeColor
 import ei.ulo.trackseedmobile.data.MockData
+import ei.ulo.trackseedmobile.data.coneLayout
 import ei.ulo.trackseedmobile.data.TrackType
 import ei.ulo.trackseedmobile.ui.components.CameraHeader
 import ei.ulo.trackseedmobile.ui.components.CameraScreen
@@ -113,7 +114,7 @@ fun PlacementScreen(cone: Int, onConeSeen: () -> Unit, onSkip: () -> Unit, onMap
                     color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
                 ) {
                     TrackMap(
-                        TrackType.Autocross,
+                        coneLayout(TrackType.Autocross),
                         Modifier.fillMaxSize().padding(8.dp),
                         progress = 0.62f,
                         currentIndex = 44,

@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ViewInAr
@@ -27,7 +27,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,30 +48,39 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ei.ulo.trackseedmobile.data.ConeColor
 import ei.ulo.trackseedmobile.data.MockData
 import ei.ulo.trackseedmobile.data.Session
+import ei.ulo.trackseedmobile.data.TrackRepository
 import ei.ulo.trackseedmobile.data.TrackType
+import ei.ulo.trackseedmobile.data.coneLayout
 import ei.ulo.trackseedmobile.ui.components.ConeDot
+import ei.ulo.trackseedmobile.ui.components.NoticeCard
 import ei.ulo.trackseedmobile.ui.components.TabHeader
 import ei.ulo.trackseedmobile.ui.components.TrackCard
 import ei.ulo.trackseedmobile.ui.components.TrackThumb
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // 02 Home
 @Composable
-fun HomeScreen(onContinue: () -> Unit, onOpenTrack: (String) -> Unit, onSeeAll: () -> Unit) {
-    val recent = MockData.tracks.filter { it.lastUsed != null }.take(2)
+fun HomeScreen(repo: TrackRepository, onContinue: () -> Unit, onOpenTrack: (String) -> Unit, onSeeAll: () -> Unit) {
+    // Read again each time Home is shown, so a track downloaded meanwhile appears.
+    val downloaded = remember { repo.downloaded() }
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { TabHeader("TrackSeed", "FS Team Leiria · team lead online") }
+        item { TabHeader("TrackSeed", "FS Team Leiria") }
+        // shortcut: the session card and "next cone" are samples until sessions come from the backend (step 4).
         item { TodaySessionCard(Modifier.padding(horizontal = 16.dp)) }
         item {
             Button(onClick = onContinue, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(56.dp)) {
@@ -93,12 +101,24 @@ fun HomeScreen(onContinue: () -> Unit, onOpenTrack: (String) -> Unit, onSeeAll: 
         }
         item {
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Recent tracks", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text("Downloaded tracks", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = onSeeAll) { Text("See all") }
             }
         }
-        items(recent, key = { it.id }) { t ->
-            TrackCard(t, "${t.cones} cones · used ${t.lastUsed}") { onOpenTrack(t.id) }
+        if (downloaded.isEmpty()) {
+            item {
+                Text(
+                    "No tracks on this phone yet. Open one in Tracks and download it to use it without a connection.",
+                    Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        items(downloaded.take(3), key = { it.summary.id }) { t ->
+            TrackCard(t.summary.name, "${t.summary.coneCount} cones · uploaded ${t.summary.uploadedDay}", true, t.cones) {
+                onOpenTrack(t.summary.id)
+            }
         }
     }
 }
@@ -138,7 +158,7 @@ private fun TodaySessionCard(modifier: Modifier) {
 @Composable
 internal fun ConeCount(color: ConeColor, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        ConeDot(color, 14.dp)
+        ConeDot(color, 14.dp * color.scale)
         Spacer(Modifier.width(8.dp))
         Text(text, style = MaterialTheme.typography.titleSmall)
     }
@@ -146,48 +166,64 @@ internal fun ConeCount(color: ConeColor, text: String) {
 
 // 03 Tracks
 @Composable
-fun TracksScreen(onOpenTrack: (String) -> Unit) {
+fun TracksScreen(repo: TrackRepository, onOpenTrack: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf<TrackType?>(null) }
-    val shown = MockData.tracks.filter {
-        (filter == null || it.type == filter) && it.name.contains(query.trim(), ignoreCase = true)
-    }
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { TabHeader("Tracks", "Team library · ${MockData.tracks.size} tracks") }
-            item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-                    placeholder = { Text("Search tracks") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = CircleShape,
-                )
-            }
-            item {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All") })
-                    TrackType.entries.forEach { t ->
-                        FilterChip(selected = filter == t, onClick = { filter = t }, label = { Text(t.short) })
-                    }
+    var reload by remember { mutableIntStateOf(0) }
+    var list by remember { mutableStateOf<TrackRepository.TrackList?>(null) }
+    LaunchedEffect(reload) { list = repo.list() }
+
+    val tracks = list?.tracks.orEmpty()
+    // Thumbnails need cones, which the list does not include: use the downloaded copies.
+    val local = remember(list) { repo.downloaded().associate { it.summary.id to it.cones } }
+    val shown = tracks.filter { (filter == null || it.type == filter) && it.name.contains(query.trim(), ignoreCase = true) }
+
+    LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { TabHeader("Tracks", if (list == null) "Loading…" else "Team library · ${tracks.size} tracks") }
+        list?.offlineReason?.let { reason ->
+            item { NoticeCard("$reason. Showing the tracks downloaded on this phone.", "Retry", Modifier.padding(horizontal = 16.dp)) { reload++ } }
+        }
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                placeholder = { Text("Search tracks") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                shape = CircleShape,
+            )
+        }
+        item {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All") })
+                TrackType.entries.forEach { t ->
+                    FilterChip(selected = filter == t, onClick = { filter = t }, label = { Text(t.short) })
                 }
             }
-            items(shown, key = { it.id }) { t -> TrackCard(t, t.metaLine) { onOpenTrack(t.id) } }
-            if (shown.isEmpty()) {
-                item { Text("No tracks match", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        if (list == null) {
+            item { LinearProgressIndicator(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) }
+        }
+        items(shown, key = { it.id }) { t ->
+            TrackCard(t.name, "${t.metaLine} · ${t.uploadedDay}", t.downloaded, local[t.id]) { onOpenTrack(t.id) }
+        }
+        if (list != null && shown.isEmpty()) {
+            item {
+                Text(
+                    when {
+                        tracks.isNotEmpty() -> "No tracks match"
+                        list?.offlineReason != null -> "No tracks downloaded on this phone yet."
+                        else -> "No tracks yet. Upload one from the dashboard."
+                    },
+                    Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
-        ExtendedFloatingActionButton(
-            onClick = { /* shortcut: track import (C4) not implemented yet */ },
-            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-            text = { Text("Import") },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        )
     }
 }
 
@@ -213,7 +249,7 @@ fun HistoryScreen(sessions: List<Session>, onOpen: (Int) -> Unit, onDelete: (Ses
                     ListItem(
                         headlineContent = { Text(track.name, style = MaterialTheme.typography.titleMedium) },
                         supportingContent = { Text("${s.date} · setup ${s.setupMin} min") },
-                        leadingContent = { TrackThumb(track.type) },
+                        leadingContent = { TrackThumb(coneLayout(track.type)) },
                         trailingContent = {
                             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                                 Text(s.car, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
@@ -262,16 +298,44 @@ private fun SwipeToDelete(onDelete: () -> Unit, content: @Composable () -> Unit)
 
 // 12 Settings
 @Composable
-fun SettingsScreen() {
-    // shortcut: settings live only in memory, move to DataStore when the features use them.
+fun SettingsScreen(repo: TrackRepository) {
+    // shortcut: these placement settings live only in memory, move to DataStore when the features use them.
     var tolerance by rememberSaveable { mutableFloatStateOf(15f) }
     var haptics by rememberSaveable { mutableStateOf(true) }
     var arrows by rememberSaveable { mutableStateOf(true) }
     var wifiOnly by rememberSaveable { mutableStateOf(false) }
-    val offline = MockData.tracks.count { it.downloaded }
+    var server by rememberSaveable { mutableStateOf(repo.serverUrl) }
+    val offline = remember { repo.downloaded().size }
+    val offlineKb = remember { repo.downloadedBytes() / 1024.0 }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { TabHeader("Settings") }
+        item { SectionLabel("Server") }
+        item {
+            SettingsCard {
+                Column(Modifier.padding(16.dp)) {
+                    OutlinedTextField(
+                        value = server,
+                        onValueChange = {
+                            server = it
+                            repo.serverUrl = it
+                        },
+                        label = { Text("Backend address") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Emulator or USB phone: ${TrackRepository.DEFAULT_SERVER} after running " +
+                            "\"adb reverse tcp:3000 tcp:3000\" on the PC. Phone on Wi-Fi: the PC's address, " +
+                            "e.g. http://192.168.1.20:3000, with the backend started with HOST=0.0.0.0.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
         item { SectionLabel("Placement") }
         item {
             SettingsCard {
@@ -293,7 +357,7 @@ fun SettingsScreen() {
             SettingsCard {
                 ListItem(
                     headlineContent = { Text("Offline tracks") },
-                    trailingContent = { Text("$offline · 4.2 MB") },
+                    trailingContent = { Text(String.format(Locale.US, "%d · %.0f KB", offline, offlineKb)) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
                 HorizontalDivider()

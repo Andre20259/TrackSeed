@@ -49,8 +49,17 @@ import androidx.compose.ui.unit.dp
 import ei.ulo.trackseedmobile.data.ConeColor
 import ei.ulo.trackseedmobile.data.MockData
 import ei.ulo.trackseedmobile.data.Session
-import ei.ulo.trackseedmobile.data.Track
 import ei.ulo.trackseedmobile.data.TrackType
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import ei.ulo.trackseedmobile.data.TrackRepository
+import ei.ulo.trackseedmobile.data.coneLayout
+import ei.ulo.trackseedmobile.ui.components.NoticeCard
+import kotlinx.coroutines.launch
 import ei.ulo.trackseedmobile.ui.components.BackTopBar
 import ei.ulo.trackseedmobile.ui.components.InitialsBadge
 import ei.ulo.trackseedmobile.ui.components.StatCard
@@ -76,29 +85,44 @@ private fun DetailScaffold(
 
 // 04 Track detail
 @Composable
-fun TrackDetailScreen(track: Track, onBack: () -> Unit, onStart: () -> Unit) {
-    DetailScaffold(track.name, "Uploaded by team lead · ${track.uploaded}", onBack) {
+fun TrackDetailScreen(repo: TrackRepository, id: String, onBack: () -> Unit, onStart: () -> Unit) {
+    var reload by remember { mutableIntStateOf(0) }
+    var opened by remember(id) { mutableStateOf<TrackRepository.Opened?>(null) }
+    var error by remember(id) { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(id, reload) {
+        error = null
+        runCatching { repo.open(id) }.onSuccess { opened = it }.onFailure { error = it.message ?: it.toString() }
+    }
+
+    val track = opened?.track
+    val summary = track?.summary
+    DetailScaffold(summary?.name ?: "Track", summary?.let { "${it.type.label} · uploaded ${it.uploadedDay}" } ?: "", onBack) {
+        if (track == null || summary == null) {
+            if (error != null) NoticeCard(error!!, "Retry") { reload++ }
+            else LinearProgressIndicator(Modifier.fillMaxWidth())
+            return@DetailScaffold
+        }
+        opened?.offlineReason?.let { reason ->
+            NoticeCard("$reason. Showing the copy on this phone.", "Retry") { reload++ }
+        }
         ElevatedCard(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().height(240.dp).padding(16.dp)) {
-                TrackMap(track.type, Modifier.fillMaxSize(), dotSize = 3.5.dp)
-                Text("N ↑", Modifier.align(Alignment.TopStart), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Start / finish", Modifier.align(Alignment.BottomEnd), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            TrackMap(track.cones, Modifier.fillMaxWidth().height(260.dp).padding(16.dp), dotSize = 3.dp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("${track.cones}", "cones", Modifier.weight(1f))
-            StatCard(track.lengthText ?: "—", "length", Modifier.weight(1f))
+            StatCard("${track.cones.size}", "cones", Modifier.weight(1f))
             StatCard("±15 cm", "tolerance", Modifier.weight(1f))
         }
         Text("Cones by colour", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
         ElevatedCard(Modifier.fillMaxWidth()) {
-            // shortcut: sample split, the real counts come from the track JSON.
-            val orange = track.cones * 3 / 19
-            val blue = (track.cones - orange) / 2
-            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                ConeCount(ConeColor.Blue, "$blue")
-                ConeCount(ConeColor.Yellow, "${track.cones - orange - blue}")
-                ConeCount(ConeColor.Orange, "$orange")
+            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                ConeColor.entries.forEach { c ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        ConeCount(c, "${track.count(c)}")
+                        Text(c.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
         Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(56.dp)) {
@@ -106,19 +130,35 @@ fun TrackDetailScreen(track: Track, onBack: () -> Unit, onStart: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text("Start session", style = MaterialTheme.typography.titleMedium)
         }
-        Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (track.downloaded) Icons.Filled.CheckCircle else Icons.Outlined.Download,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (track.downloaded) "Downloaded · works offline" else "Not downloaded yet",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (summary.downloaded) {
+            Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Downloaded · works offline", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = {
+                    repo.removeDownload(id)
+                    opened = opened?.copy(track = track.copy(summary = summary.copy(downloaded = false)))
+                }) { Text("Remove") }
+            }
+        } else {
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        runCatching { repo.download(id) }
+                            .onSuccess { opened = TrackRepository.Opened(it) }
+                            .onFailure { error = "Download failed: ${it.message}" }
+                        busy = false
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Outlined.Download, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (busy) "Downloading…" else "Download for offline")
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }
@@ -130,7 +170,7 @@ fun LiveProgressScreen(onBack: () -> Unit, onFinish: () -> Unit) {
     DetailScaffold("Live progress", "Autocross v3 · synced 2 s ago", onBack) {
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                TrackMap(TrackType.Autocross, Modifier.fillMaxWidth().height(220.dp), progress = 0.62f, wrongIndex = 10, dotSize = 3.5.dp)
+                TrackMap(coneLayout(TrackType.Autocross), Modifier.fillMaxWidth().height(220.dp), progress = 0.62f, wrongIndex = 10, dotSize = 3.5.dp)
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Legend("Placed", c.primary, filled = true)
                     Legend("Missing", c.outline, filled = false)
@@ -209,7 +249,7 @@ fun SessionReportScreen(session: Session, onBack: () -> Unit) {
         Card(colors = CardDefaults.cardColors(containerColor = c.inverseSurface, contentColor = c.inverseOnSurface)) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(Modifier.size(104.dp), shape = MaterialTheme.shapes.medium, color = c.surfaceContainerLowest) {
-                    TrackMap(track.type, Modifier.fillMaxSize().padding(10.dp), dotSize = 2.dp)
+                    TrackMap(coneLayout(track.type), Modifier.fillMaxSize().padding(10.dp), dotSize = 2.dp)
                 }
                 Spacer(Modifier.width(16.dp))
                 Column {

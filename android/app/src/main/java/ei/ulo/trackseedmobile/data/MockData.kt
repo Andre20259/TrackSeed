@@ -7,12 +7,15 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-// shortcut: hard-coded sample data for the mockup screens, replace with Room + the TrackSeed API.
+// shortcut: sample sessions, cars and layouts for the screens not connected yet (sessions, AR, car recognition).
+// Tracks themselves come from the backend: see Tracks.kt and TrackRepository.kt.
 
-enum class ConeColor(val color: Color, val label: String) {
-    Blue(Color(0xFF2563EB), "Blue"),
-    Yellow(Color(0xFFEAB308), "Yellow"),
-    Orange(Color(0xFFF97316), "Orange"),
+/** [wire] is the name in the backend's JSON; [scale] is the size on the map (big orange cones are larger). */
+enum class ConeColor(val color: Color, val label: String, val wire: String, val scale: Float = 1f) {
+    Blue(Color(0xFF2563EB), "Blue", "blue"),
+    Yellow(Color(0xFFEAB308), "Yellow", "yellow"),
+    Orange(Color(0xFFF97316), "Small orange", "orange"),
+    BigOrange(Color(0xFFF97316), "Big orange", "big_orange", scale = 1.6f),
 }
 
 enum class TrackType(val label: String, val short: String) {
@@ -22,9 +25,9 @@ enum class TrackType(val label: String, val short: String) {
     Trackdrive("Trackdrive", "Trackdrive"),
 }
 
-data class Cone(val x: Float, val y: Float, val color: ConeColor)
+data class Cone(val x: Float, val y: Float, val color: ConeColor, val id: Int = 0)
 
-data class Track(
+data class SampleTrack(
     val id: String,
     val name: String,
     val type: TrackType,
@@ -49,12 +52,12 @@ data class Car(val name: String, val description: String, val confidence: Int)
 
 object MockData {
     val tracks = listOf(
-        Track("autocross-v3", "Autocross v3", TrackType.Autocross, 190, 640, true, "20 Oct"),
-        Track("skidpad-fsg", "Skidpad (FSG)", TrackType.Skidpad, 64, null, true, "2 Sep", "18 Oct"),
-        Track("accel-75", "Acceleration 75 m", TrackType.Acceleration, 44, 75, true, "2 Sep", "11 Oct"),
-        Track("trackdrive-leiria", "Trackdrive Leiria", TrackType.Trackdrive, 312, 1100, false, "12 Oct"),
-        Track("autocross-v2", "Autocross v2", TrackType.Autocross, 176, 590, false, "28 Sep", "04 Oct"),
-        Track("accel-fss", "Acceleration (FSS)", TrackType.Acceleration, 48, 75, false, "5 Sep"),
+        SampleTrack("autocross-v3", "Autocross v3", TrackType.Autocross, 190, 640, true, "20 Oct"),
+        SampleTrack("skidpad-fsg", "Skidpad (FSG)", TrackType.Skidpad, 64, null, true, "2 Sep", "18 Oct"),
+        SampleTrack("accel-75", "Acceleration 75 m", TrackType.Acceleration, 44, 75, true, "2 Sep", "11 Oct"),
+        SampleTrack("trackdrive-leiria", "Trackdrive Leiria", TrackType.Trackdrive, 312, 1100, false, "12 Oct"),
+        SampleTrack("autocross-v2", "Autocross v2", TrackType.Autocross, 176, 590, false, "28 Sep", "04 Oct"),
+        SampleTrack("accel-fss", "Acceleration (FSS)", TrackType.Acceleration, 48, 75, false, "5 Sep"),
     )
 
     val sessions = listOf(
