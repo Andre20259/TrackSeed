@@ -4,8 +4,14 @@
 // 'orange' is the small orange cone; 'big_orange' the large one used at start, finish and timing lines.
 export type ConeColour = 'blue' | 'yellow' | 'orange' | 'big_orange'
 
-/** planned → placed (put down, being checked) → verified; or wrong_colour / missing after the check. */
+/**
+ * planned: not put down yet. After a confirmation the server decides: verified (right colour, within tolerance),
+ * placed (right colour, outside tolerance: move it) or wrong_colour. missing: never confirmed when the session ended.
+ */
 export type ConeState = 'planned' | 'placed' | 'verified' | 'wrong_colour' | 'missing'
+
+/** Who said what cone is there: the placer, or (later) the on-device model. */
+export type CheckSource = 'manual' | 'model'
 
 export type TrackType = 'skidpad' | 'acceleration' | 'autocross' | 'trackdrive'
 
@@ -15,10 +21,19 @@ export interface Cone {
   y: number
   colour: ConeColour
   state: ConeState
-  /** Distance from the guided position measured by the phone, in cm (placed / verified cones). */
+  /** Where the phone measured the cone, in the track's frame, and the distance from the plan (set by the server). */
+  measuredX?: number
+  measuredY?: number
   offsetCm?: number
-  /** Colour the phone actually saw, when it differs from `colour`. */
+  /** Colour found, when it differs from `colour`. */
   foundColour?: ConeColour
+  source?: CheckSource
+  /** 0–1, only from a model. */
+  confidence?: number
+  /** When the placer confirmed it (phone clock). */
+  confirmedAt?: string
+  /** Confirmations so far; more than one means the cone was corrected. */
+  attempts?: number
 }
 
 /** The open track format teams upload (track.schema.json describes the same shape). */
@@ -33,45 +48,104 @@ export interface TrackSummary {
   name: string
   type: TrackType
   coneCount: number
+  /** Estimated from the cones (trackLength.ts); absent when it cannot be, e.g. a skidpad. */
   lengthM?: number
   uploadedAt: string
   /** Set while a placer is setting this track out. */
-  activeSessionId?: number
+  activeSessionId?: string
 }
 
 export interface Track extends TrackSummary {
   cones: Cone[]
 }
 
-export interface Session {
-  id: number
-  trackId: string
+/** One setting-out of a track by one placer. At most one session per track is active. */
+export interface SessionInfo {
+  /** Made by the phone, so a session can start without a connection. */
+  id: string
+  /** null once the track has been deleted; the report keeps its own copy of the cones. */
+  trackId: string | null
   trackName: string
   trackType: TrackType
-  date: string
-  car: string
   placer: string
-  setupMin: number
-  conesPlaced: number
-  conesCorrected: number
-  medianErrorCm: number
-  maxErrorCm: number
-  weather: string
+  car: string
   notes: string
+  toleranceCm: number
+  startedAt: string
+  /** null while the session is active. */
+  endedAt: string | null
 }
 
-/** Server → dashboard / phone, over the track's WebSocket. The server is the only writer of the twin. */
+export interface Session extends SessionInfo {
+  setupMin: number | null
+  coneCount: number
+  /** Cones confirmed at least once. */
+  conesPlaced: number
+  conesVerified: number
+  conesCorrected: number
+  wrongColour: number
+  missing: number
+  /** Over the confirmed cones, as measured by the phone's AR (not by tape). null before the first one. */
+  medianOffsetCm: number | null
+  maxOffsetCm: number | null
+}
+
+export interface SessionReport extends Session {
+  cones: Cone[]
+}
+
+/** Default tolerance: requirement R1 of the paper. */
+export const DEFAULT_TOLERANCE_CM = 25
+
+// --- WebSocket: /api/tracks/:id/live. A track has at most one active session, so this is also the session's channel.
+
+/** Server → dashboard / phone. The server is the only writer of the twin. */
 export type ServerMessage =
+  /** Sent on connecting and when a session starts or ends. */
   | { type: 'snapshot'; track: Track }
   | { type: 'cone_upserted'; trackId: string; cone: Cone }
   | { type: 'cone_removed'; trackId: string; coneId: number }
+  /**
+   * Answer to one client message. A refused message is dropped by the phone, except `session_start`, which it keeps
+   * and sends again later (another session may have to end first).
+   */
+  | { type: 'ack'; msgId: string; ok: true }
+  | { type: 'ack'; msgId: string; ok: false; reason: string }
 
-/** Phone → server, over WebSocket. `msgId` lets the server drop a confirmation resent from the offline queue. */
+/**
+ * Phone → server. `msgId` names the message in its `ack` and lets the server ignore one resent from the offline
+ * queue. `at` is when it happened on the phone (ISO 8601), which may be long before it arrives.
+ */
+export type ClientMessage = SessionStart | ConeConfirmed | SessionFinish
+
+export interface SessionStart {
+  type: 'session_start'
+  msgId: string
+  at: string
+  sessionId: string
+  placer: string
+  toleranceCm: number
+}
+
 export interface ConeConfirmed {
   type: 'cone_confirmed'
   msgId: string
-  trackId: string
+  at: string
+  sessionId: string
   coneId: number
+  /** Colour of the cone that is really there. */
   colour: ConeColour
-  offsetCm: number
+  /** Measured position in the track's frame, metres. */
+  x: number
+  y: number
+  source: CheckSource
+  confidence?: number
+}
+
+export interface SessionFinish {
+  type: 'session_finish'
+  msgId: string
+  at: string
+  sessionId: string
+  car: string
 }

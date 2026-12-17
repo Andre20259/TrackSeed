@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import type { ConeColour } from '@shared/messages'
+import type { ConeColour, TrackPlan } from '@shared/messages'
 import TwinMap from '@/components/TwinMap.vue'
 import { useTwinStore } from '@/stores/twin'
-import { COLOUR_LABEL, CONE_COLOURS, CONE_HEX, CONE_SCALE, formatDate, formatLength, STATE_LABEL, TRACK_TYPE_LABEL } from '@/lib/cones'
+import {
+  COLOUR_LABEL, coneProblem, CONE_COLOURS, CONE_HEX, CONE_SCALE, downloadFile, formatDate, formatLength, STATE_LABEL, TRACK_TYPE_LABEL,
+} from '@/lib/cones'
 
 const props = defineProps<{ id: string }>()
 const twin = useTwinStore()
@@ -46,11 +48,42 @@ const progress = computed(() => (twin.total ? Math.round((100 * twin.done) / twi
 
 const legend = [
   { state: 'planned', label: 'Planned' },
-  { state: 'placed', label: 'Placed, being checked' },
+  { state: 'placed', label: 'Placed, out of tolerance' },
   { state: 'verified', label: 'Verified' },
   { state: 'wrong_colour', label: 'Wrong colour' },
   { state: 'missing', label: 'Missing' },
 ] as const
+
+const naming = ref(false)
+const newName = ref('')
+const nameError = ref<string | null>(null)
+function askName() {
+  newName.value = twin.track?.name ?? ''
+  nameError.value = null
+  naming.value = true
+}
+async function saveName() {
+  try {
+    await twin.rename(newName.value.trim())
+    naming.value = false
+  } catch (e) {
+    nameError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+const ending = ref(false)
+async function endSession() {
+  await twin.endSession()
+  ending.value = false
+}
+
+/** The open track format: the same file can be uploaded again here or in another team's TrackSeed. */
+function downloadJson() {
+  const t = twin.track
+  if (!t) return
+  const plan: TrackPlan = { name: t.name, type: t.type, cones: t.cones.map(({ x, y, colour }) => ({ x, y, colour })) }
+  downloadFile(`${t.name.replace(/[^\p{L}\p{N}]+/gu, '_')}.json`, 'application/json', JSON.stringify(plan, null, 2))
+}
 
 function onAdd(x: number, y: number) {
   twin.addCone(x, y, newColour.value)
@@ -78,9 +111,13 @@ function commitPosition(axis: 'x' | 'y', value: string) {
             uploaded {{ formatDate(twin.track.uploadedAt) }}
           </p>
         </div>
-        <v-chip v-if="twin.live" color="success" variant="tonal" prepend-icon="mdi-access-point">
-          Live · updated {{ ago }}
-        </v-chip>
+        <v-btn icon="mdi-rename-outline" variant="text" aria-label="Rename track" title="Rename track" @click="askName" />
+        <v-btn icon="mdi-download-outline" variant="text" aria-label="Download as JSON" title="Download as JSON" @click="downloadJson" />
+        <v-chip v-if="!twin.connected" color="warning" variant="tonal" prepend-icon="mdi-connection">Reconnecting…</v-chip>
+        <template v-else-if="twin.live">
+          <v-chip color="success" variant="tonal" prepend-icon="mdi-access-point">Live · updated {{ ago }}</v-chip>
+          <v-btn variant="outlined" prepend-icon="mdi-flag-checkered" text="End session" @click="ending = true" />
+        </template>
         <v-chip v-else variant="outlined" prepend-icon="mdi-access-point-off">No placer on this track</v-chip>
       </div>
 
@@ -139,7 +176,7 @@ function commitPosition(axis: 'x' | 'y', value: string) {
                   <circle v-else-if="l.state === 'placed'" r="5" :fill="CONE_HEX.blue" fill-opacity="0.45" :stroke="CONE_HEX.blue" stroke-width="2" />
                   <circle v-else-if="l.state === 'missing'" r="5" fill="none" stroke="#9E9E9E" stroke-width="2" stroke-dasharray="3 2" />
                   <circle v-else r="5" :fill="CONE_HEX.blue" />
-                  <circle v-if="l.state === 'wrong_colour' || l.state === 'missing'" r="6.5" fill="none" class="legend-alert" stroke-width="1.2" />
+                  <circle v-if="l.state === 'wrong_colour' || l.state === 'missing' || l.state === 'placed'" r="6.5" fill="none" class="legend-alert" stroke-width="1.2" />
                 </svg>
                 {{ l.label }}
               </span>
@@ -161,6 +198,10 @@ function commitPosition(axis: 'x' | 'y', value: string) {
                   <div class="text-body-small text-medium-emphasis">{{ STATE_LABEL[s] }}</div>
                 </v-col>
               </v-row>
+              <p v-if="twin.medianDelayMs != null" class="text-body-small text-medium-emphasis mt-3">
+                Median delay from the placer's tap to this page: {{ twin.medianDelayMs }} ms ({{ twin.delays.length }} cones).
+                It compares two clocks, so keep the phone and this computer on automatic time.
+              </p>
             </v-card-text>
           </v-card>
 
@@ -172,11 +213,11 @@ function commitPosition(axis: 'x' | 'y', value: string) {
                 prepend-icon="mdi-alert-circle"
                 base-color="error"
                 :title="`Cone ${c.id}: ${STATE_LABEL[c.state].toLowerCase()}`"
-                :subtitle="c.state === 'wrong_colour' ? `${COLOUR_LABEL[c.foundColour ?? c.colour]} found, ${COLOUR_LABEL[c.colour].toLowerCase()} expected` : 'Not found by the phone'"
+                :subtitle="coneProblem(c)"
                 @click="twin.selectedId = c.id"
               />
             </v-list>
-            <v-card-text v-else class="text-medium-emphasis">No wrong or missing cones.</v-card-text>
+            <v-card-text v-else class="text-medium-emphasis">No wrong, missing or misplaced cones.</v-card-text>
           </v-card>
 
           <v-card v-if="twin.selected" :title="`Cone ${twin.selected.id}`">
@@ -247,7 +288,36 @@ function commitPosition(axis: 'x' | 'y', value: string) {
       </v-row>
     </template>
 
-    <div v-else-if="!twin.error" class="d-flex justify-center pa-16">
+    <v-dialog v-model="naming" max-width="460">
+      <v-card title="Rename track">
+        <v-form @submit.prevent="saveName">
+          <v-card-text>
+            <v-text-field v-model="newName" label="Name" maxlength="120" autofocus :error-messages="nameError ?? []" />
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn text="Cancel" @click="naming = false" />
+            <v-btn color="primary" variant="flat" text="Rename" type="submit" :disabled="!newName.trim()" />
+          </v-card-actions>
+        </v-form>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="ending" max-width="460">
+      <v-card title="End this session?">
+        <v-card-text>
+          The {{ twin.counts.planned }} cones not confirmed yet are recorded as missing, and the placer can no longer
+          add to this session. Cones confirmed without a connection before now still count when they arrive.
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn text="Cancel" @click="ending = false" />
+          <v-btn color="primary" variant="flat" text="End session" @click="endSession" />
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <div v-if="!twin.track && !twin.error" class="d-flex justify-center pa-16">
       <v-progress-circular indeterminate color="primary" />
     </div>
   </v-container>

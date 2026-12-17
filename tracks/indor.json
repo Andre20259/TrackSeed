@@ -1,0 +1,3 @@
+{"name":"Indoor test","type":"autocross","cones":[
+{"x":1,"y":1,"colour":"blue"},{"x":2,"y":1,"colour":"yellow"},
+{"x":1,"y":2,"colour":"blue"},{"x":2,"y":2,"colour":"yellow"}]}

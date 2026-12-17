@@ -1,0 +1,7 @@
+# The images need only backend/, dashboard/ and shared/; .env must never end up in one.
+**/node_modules
+**/dist
+**/.env*
+android
+docs
+.git

@@ -14,56 +14,64 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.ViewInAr
-import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ei.ulo.trackseedmobile.TrackSeedApplication
+import ei.ulo.trackseedmobile.data.CARS
+import ei.ulo.trackseedmobile.data.Cone
 import ei.ulo.trackseedmobile.data.ConeColor
-import ei.ulo.trackseedmobile.data.MockData
+import ei.ulo.trackseedmobile.data.ConeState
+import ei.ulo.trackseedmobile.data.LiveSession
 import ei.ulo.trackseedmobile.data.Session
-import ei.ulo.trackseedmobile.data.TrackType
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import ei.ulo.trackseedmobile.data.TrackRepository
-import ei.ulo.trackseedmobile.data.coneLayout
-import ei.ulo.trackseedmobile.ui.components.NoticeCard
-import kotlinx.coroutines.launch
+import ei.ulo.trackseedmobile.data.Vec2
+import ei.ulo.trackseedmobile.data.formatDay
 import ei.ulo.trackseedmobile.ui.components.BackTopBar
-import ei.ulo.trackseedmobile.ui.components.InitialsBadge
+import ei.ulo.trackseedmobile.ui.components.NoticeCard
 import ei.ulo.trackseedmobile.ui.components.StatCard
 import ei.ulo.trackseedmobile.ui.components.TrackMap
+import java.time.Instant
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+private const val MAX_NOTES = 5000 // the server's limit
 
 /** Scrollable body shared by the secondary screens, with the back top bar. */
 @Composable
@@ -85,7 +93,10 @@ private fun DetailScaffold(
 
 // 04 Track detail
 @Composable
-fun TrackDetailScreen(repo: TrackRepository, id: String, onBack: () -> Unit, onStart: () -> Unit) {
+fun TrackDetailScreen(app: TrackSeedApplication, id: String, onBack: () -> Unit, onPlace: () -> Unit) {
+    val repo = app.tracks
+    val active = app.live.state.collectAsStateWithLifecycle().value.session
+    var askName by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     var opened by remember(id) { mutableStateOf<TrackRepository.Opened?>(null) }
     var error by remember(id) { mutableStateOf<String?>(null) }
@@ -105,14 +116,15 @@ fun TrackDetailScreen(repo: TrackRepository, id: String, onBack: () -> Unit, onS
             return@DetailScaffold
         }
         opened?.offlineReason?.let { reason ->
-            NoticeCard("$reason. Showing the copy on this phone.", "Retry") { reload++ }
+            NoticeCard("${reason.trimEnd('.')}. Showing the copy on this phone.", "Retry") { reload++ }
         }
         ElevatedCard(Modifier.fillMaxWidth()) {
             TrackMap(track.cones, Modifier.fillMaxWidth().height(260.dp).padding(16.dp), dotSize = 3.dp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatCard("${track.cones.size}", "cones", Modifier.weight(1f))
-            StatCard("±15 cm", "tolerance", Modifier.weight(1f))
+            StatCard("±${app.settings.toleranceCm} cm", "tolerance", Modifier.weight(1f))
+            summary.lengthText?.let { StatCard(it, "length", Modifier.weight(1f)) }
         }
         Text("Cones by colour", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
         ElevatedCard(Modifier.fillMaxWidth()) {
@@ -125,10 +137,34 @@ fun TrackDetailScreen(repo: TrackRepository, id: String, onBack: () -> Unit, onS
                 }
             }
         }
-        Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Icon(Icons.Outlined.ViewInAr, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Start session", style = MaterialTheme.typography.titleMedium)
+        fun start(placer: String) {
+            app.live.begin(track, placer, app.settings.toleranceCm)
+            onPlace()
+        }
+        when {
+            active?.trackId == id -> BigButton("Continue placing", onClick = onPlace)
+            active != null -> {
+                BigButton("Start session", enabled = false) {}
+                Text("First finish the session on ${active.trackName}.", style = MaterialTheme.typography.bodyMedium)
+            }
+            track.cones.isEmpty() -> Text("This track has no cones to place.", style = MaterialTheme.typography.bodyMedium)
+            else -> BigButton("Start session") { if (app.settings.placer.isBlank()) askName = true else start(app.settings.placer) }
+        }
+        if (askName) {
+            var name by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { askName = false },
+                title = { Text("Who is placing?") },
+                text = { OutlinedTextField(name, { name = it.take(80) }, label = { Text("Name, for the session report") }, singleLine = true) },
+                confirmButton = {
+                    TextButton(enabled = name.isNotBlank(), onClick = {
+                        askName = false
+                        app.settings.placer = name.trim()
+                        start(name.trim())
+                    }) { Text("Start") }
+                },
+                dismissButton = { TextButton(onClick = { askName = false }) { Text("Cancel") } },
+            )
         }
         if (summary.downloaded) {
             Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
@@ -163,43 +199,84 @@ fun TrackDetailScreen(repo: TrackRepository, id: String, onBack: () -> Unit, onS
     }
 }
 
-// 08 Live progress
+// 08 Live progress, over the camera. Finishing asks for the car that runs.
 @Composable
-fun LiveProgressScreen(onBack: () -> Unit, onFinish: () -> Unit) {
+fun ProgressPanel(
+    live: LiveSession.State,
+    currentId: Int?,
+    placer: Vec2?,
+    onBack: () -> Unit,
+    onGoTo: (Cone) -> Unit,
+    onFinish: (car: String, at: Instant) -> Unit,
+) {
+    val session = live.session ?: return
     val c = MaterialTheme.colorScheme
-    DetailScaffold("Live progress", "Autocross v3 · synced 2 s ago", onBack) {
+    var finishedAt by remember { mutableStateOf<Instant?>(null) }
+    val left = session.cones.size - session.done
+    DetailScaffold(session.trackName, "Progress · ${connectionText(live)}", onBack) {
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                TrackMap(coneLayout(TrackType.Autocross), Modifier.fillMaxWidth().height(220.dp), progress = 0.62f, wrongIndex = 10, dotSize = 3.5.dp)
+                TrackMap(session.cones, Modifier.fillMaxWidth().height(260.dp), showState = true, currentId = currentId, placer = placer, dotSize = 3.5.dp)
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Legend("Placed", c.primary, filled = true)
-                    Legend("Missing", c.outline, filled = false)
-                    Legend("Wrong", c.error, filled = true)
+                    Legend("To place", c.outline, filled = false)
+                    Legend("Wrong", c.error, filled = false)
                 }
             }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer)) {
-            ListItem(
-                headlineContent = { Text("Cone 87: wrong colour", style = MaterialTheme.typography.titleMedium) },
-                supportingContent = { Text("Yellow found, blue expected") },
-                leadingContent = { Icon(Icons.Filled.Error, contentDescription = null, tint = c.error) },
-                colors = ListItemDefaults.colors(
-                    containerColor = Color.Transparent,
-                    headlineColor = c.onErrorContainer,
-                    supportingColor = c.onErrorContainer,
-                ),
-            )
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("118", "placed", Modifier.weight(1f))
-            StatCard("72", "missing", Modifier.weight(1f))
-            StatCard("1", "wrong", Modifier.weight(1f))
+            StatCard("${session.done}", "placed", Modifier.weight(1f))
+            StatCard("$left", "to place", Modifier.weight(1f))
+            StatCard("${session.problems.size}", "wrong", Modifier.weight(1f))
         }
-        MemberRow("TL", "Team lead", "Watching on the dashboard", "online")
-        Button(onClick = onFinish, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text("Finish track", style = MaterialTheme.typography.titleMedium)
+        session.problems.forEach { cone ->
+            Card(colors = CardDefaults.cardColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer)) {
+                ListItem(
+                    headlineContent = { Text("Cone ${cone.id}", style = MaterialTheme.typography.titleMedium) },
+                    supportingContent = { Text(problemText(cone)) },
+                    leadingContent = { Icon(Icons.Filled.Error, contentDescription = null, tint = c.error) },
+                    trailingContent = { if (!session.ended) TextButton(onClick = { onGoTo(cone) }) { Text("Correct", color = c.onErrorContainer) } },
+                    colors = ListItemDefaults.colors(
+                        containerColor = Color.Transparent,
+                        headlineColor = c.onErrorContainer,
+                        supportingColor = c.onErrorContainer,
+                    ),
+                )
+            }
         }
+        BigButton("Finish track") { finishedAt = Instant.now() }
     }
+
+    finishedAt?.let { at ->
+        // shortcut: the car is picked by hand until the car classifier (CarNet) exists.
+        var car by rememberSaveable { mutableStateOf(CARS.first()) }
+        AlertDialog(
+            onDismissRequest = { finishedAt = null },
+            title = { Text("Which car runs today?") },
+            text = {
+                Column {
+                    CARS.forEach { option ->
+                        Row(
+                            Modifier.fillMaxWidth().selectable(selected = option == car, role = Role.RadioButton) { car = option }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = option == car, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(option, style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                    if (left > 0 && !session.ended) Text("$left cones were not placed. They are recorded as missing.", color = c.error)
+                }
+            },
+            confirmButton = { TextButton(onClick = { onFinish(car, at) }) { Text("Finish") } },
+            dismissButton = { TextButton(onClick = { finishedAt = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun problemText(cone: Cone) = when (cone.state) {
+    ConeState.WrongColour -> "${cone.foundColor?.label} found, ${cone.color.label.lowercase()} expected"
+    else -> "${cone.offsetCm?.roundToInt()} cm from its planned position"
 }
 
 @Composable
@@ -212,92 +289,78 @@ private fun Legend(label: String, color: Color, filled: Boolean) {
     }
 }
 
-@Composable
-private fun MemberRow(initials: String, name: String, role: String, status: String, done: Boolean = false) {
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        ListItem(
-            headlineContent = { Text(name, style = MaterialTheme.typography.titleMedium) },
-            supportingContent = { Text(role) },
-            leadingContent = { InitialsBadge(initials) },
-            trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (done) {
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.Filled.CheckCircle, contentDescription = "Done", tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        )
-    }
-}
-
 // 10 Session report
 @Composable
-fun SessionReportScreen(session: Session, onBack: () -> Unit) {
-    val track = MockData.track(session.trackId)
+fun SessionReportScreen(app: TrackSeedApplication, id: String, onBack: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    var notes by rememberSaveable(session.id) {
-        mutableStateOf(if (session.id == 0) "Wet patch near cone 120; skidpad runs moved to the afternoon." else "")
+    val waiting = app.live.state.collectAsStateWithLifecycle().value.waiting
+    var reload by remember { mutableIntStateOf(0) }
+    var session by remember { mutableStateOf<Session?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notes by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    // The server makes the report, so it needs everything this phone did: ask again as the queue empties.
+    LaunchedEffect(id, reload, waiting) {
+        if (app.live.isWaiting(id)) return@LaunchedEffect
+        runCatching { app.tracks.session(id) }
+            .onSuccess { session = it; error = null }
+            .onFailure { if (it is CancellationException) throw it else error = it.message }
     }
-    DetailScaffold("Session report", "${session.date} 2026 · Leiria test field", onBack) {
+
+    val s = session
+    DetailScaffold("Session report", s?.let { "${formatDay(it.startedAt)} · placed by ${it.placer}" } ?: "", onBack) {
+        error?.let { NoticeCard(it, "Retry") { reload++ } }
+        if (s == null) {
+            if (app.live.isWaiting(id)) {
+                NoticeCard("Saved on this phone. The report appears when the $waiting remaining actions reach the server.")
+            }
+            if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            return@DetailScaffold
+        }
         Card(colors = CardDefaults.cardColors(containerColor = c.inverseSurface, contentColor = c.inverseOnSurface)) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(Modifier.size(104.dp), shape = MaterialTheme.shapes.medium, color = c.surfaceContainerLowest) {
-                    TrackMap(coneLayout(track.type), Modifier.fillMaxSize().padding(10.dp), dotSize = 2.dp)
+                    TrackMap(s.cones, Modifier.fillMaxSize().padding(10.dp), showState = true, dotSize = 2.dp)
                 }
                 Spacer(Modifier.width(16.dp))
                 Column {
                     Text("TRACK", style = MaterialTheme.typography.labelMedium, color = c.inverseOnSurface.copy(alpha = 0.7f))
-                    Text(track.name, style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Text("CAR", style = MaterialTheme.typography.labelMedium, color = c.inverseOnSurface.copy(alpha = 0.7f))
-                    Surface(shape = CircleShape, color = c.inversePrimary.copy(alpha = 0.2f), contentColor = c.inversePrimary) {
-                        Text(session.car, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
+                    Text(s.trackName, style = MaterialTheme.typography.titleLarge)
+                    if (s.car.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("CAR", style = MaterialTheme.typography.labelMedium, color = c.inverseOnSurface.copy(alpha = 0.7f))
+                        Text(s.car, style = MaterialTheme.typography.titleLarge)
                     }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("${session.setupMin} min", "setup time", Modifier.weight(1f), supporting = "−35% vs tape")
-            StatCard("${track.cones}/${track.cones}", "cones placed", Modifier.weight(1f), supporting = "3 corrected")
+            StatCard(s.setupMin?.let { "$it min" } ?: "Live", "setup time", Modifier.weight(1f), supporting = "1 placer")
+            StatCard("${s.placed}/${s.coneCount}", "cones placed", Modifier.weight(1f), supporting = "${s.corrected} corrected")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("7 cm", "median error", Modifier.weight(1f), supporting = "max 14 cm")
-            StatCard("${session.setupMin}", "person-minutes", Modifier.weight(1f), supporting = "1 placer")
+            StatCard(s.medianOffsetCm?.let { "$it cm" } ?: "–", "median offset", Modifier.weight(1f), supporting = s.maxOffsetCm?.let { "max $it cm" })
+            StatCard("${s.verified}", "within ${s.toleranceCm.roundToInt()} cm", Modifier.weight(1f), supporting = "${s.wrongColour} wrong colour")
         }
-        ElevatedCard(Modifier.fillMaxWidth()) {
-            ListItem(
-                headlineContent = { Text("14 °C · cloudy · wind 12 km/h", style = MaterialTheme.typography.titleMedium) },
-                supportingContent = { Text("Weather at the start of the session") },
-                leadingContent = { Icon(Icons.Outlined.Cloud, contentDescription = null, tint = c.tertiary) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            )
+        Text("Offsets are what the phone measured, not a tape.", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+        val missing = s.cones.filter { it.state == ConeState.Missing }
+        if (missing.isNotEmpty()) Text("Never placed: ${missing.joinToString { it.id.toString() }}", style = MaterialTheme.typography.bodyMedium)
+        s.cones.filter { it.state.problem }.forEach {
+            Text("Cone ${it.id}: ${problemText(it)}", style = MaterialTheme.typography.bodyMedium)
         }
         Text("Notes", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
         OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
+            value = notes ?: s.notes,
+            onValueChange = { notes = it.take(MAX_NOTES) },
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
             placeholder = { Text("Add notes about this session") },
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // shortcut: PDF export and sharing (C12) not implemented yet.
-            Button(onClick = { }, modifier = Modifier.weight(1f).height(56.dp)) {
-                Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Export PDF")
-            }
-            OutlinedButton(onClick = { }, modifier = Modifier.weight(1f).height(56.dp)) {
-                Icon(Icons.Outlined.Share, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Share")
+        BigButton("Save notes", enabled = notes != null && notes != s.notes) {
+            scope.launch {
+                runCatching { app.tracks.saveNotes(id, notes.orEmpty()) }
+                    .onSuccess { session = it; notes = null; error = null }
+                    .onFailure { error = it.message }
             }
         }
     }

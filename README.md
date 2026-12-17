@@ -13,21 +13,27 @@ Setting out an FS track today takes several people, a tape measure, and trigonom
 
 ## Status
 
-Early prototype. The Android app and the dashboard are UI mockups that run on hard-coded sample data. There is no backend, AR, or vision model yet.
+Prototype without the vision models. Upload a track, set it out with the app, follow it live in the dashboard, and read the session report. The placer confirms each cone and picks the car by hand; the on-device models will replace those two taps (`ConeCheck` in the app's `data/LiveSession.kt`).
+
+Placing cones needs an [ARCore phone](https://developers.google.com/ar/devices). It has not been tried in the field yet: see `docs/validation/`.
 
 ## Repository layout
 
 | Path | Contents |
 |------|----------|
-| `android/` | Android app (Kotlin, Jetpack Compose, CameraX). Mock data lives in `data/MockData.kt`. |
-| `dashboard/` | Web dashboard (Vue 3, Vite, Vuetify, Pinia) with the track list, live twin map, track upload, and session reports. Mock API in `src/api/index.ts`. |
-| `shared/messages.ts` | Types shared by the dashboard and the future backend, and mirrored in the Android app: cones, tracks, sessions, and WebSocket messages. |
+| `android/` | Android app (Kotlin, Jetpack Compose, ARCore through SceneView). |
+| `backend/` | REST API and WebSocket server (Fastify, PostgreSQL). See its README. |
+| `dashboard/` | Web dashboard (Vue 3, Vite, Vuetify, Pinia): track list, live twin map and editor, upload, session reports. |
+| `shared/` | Types and messages shared by the dashboard and the backend, and mirrored in the Android app. |
+| `docs/validation/` | How to measure accuracy, setup time and delay in the field. |
 | `docs/LaTeX_paper/` | State-of-the-art paper and project proposal (IEEE format). |
 | `docs/presentation/` | Slide decks (EN and PT). |
 
 Track coordinates are in metres in the track's local frame, with the origin at marker A, x pointing east and y pointing north.
 
 ## Running
+
+Start the backend first, as described in `backend/README.md`.
 
 ### Dashboard
 
@@ -56,16 +62,28 @@ cd android
 ./gradlew assembleDebug
 ```
 
-The app needs Android 8.0 (API 26) or later and asks for camera permission.
+The app needs Android 8.0 (API 26) or later; placing cones also needs ARCore and the camera. Set the server's address (and the team token) in Settings.
+
+The unit tests run with `./gradlew testDebugUnitTest`. Two of them talk to a real backend and are skipped unless `TRACKSEED_TEST_SERVER` points to one, e.g. `http://127.0.0.1:3000`. Use one without a database: they leave test tracks behind.
+
+### Everything on one server
+
+```bash
+cp .env.example .env      # set POSTGRES_PASSWORD, TEAM_TOKEN and SITE_ADDRESS
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+With a domain in `SITE_ADDRESS`, Caddy gets the HTTPS certificate by itself (ports 80 and 443 must be open). With `:80` it is plain HTTP, so the token travels unencrypted: only on a network you trust.
 
 ### Paper
 
 Compile `docs/LaTeX_paper/main.tex` with pdfLaTeX and BibTeX. See `docs/LaTeX_paper/README.txt` for the steps.
 
-## Planned architecture
+## Architecture
 
-- **Android app:** AR alignment and guidance, cone verification, car recognition, and offline storage.
-- **Cloud platform:** REST API, WebSocket sync, the digital twin database, the car dataset, and a model repository.
+- **Android app:** AR alignment and guidance, manual cone confirmation, offline queue, pictures for training.
+- **Backend:** REST API, WebSocket sync, and the digital twin database.
 - **Web dashboard:** a live 2D digital twin, a track editor, and session reports.
+- **Still to come:** the cone and car models on the phone (LiteRT), and the repository that updates them.
 
 The server is the only writer of the twin. The phone sends `cone_confirmed` messages over WebSocket and queues them while it is offline. The server broadcasts `snapshot`, `cone_upserted`, and `cone_removed` messages to every client. Both vision models will run on the phone with LiteRT.

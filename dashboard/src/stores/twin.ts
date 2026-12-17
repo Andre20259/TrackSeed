@@ -3,6 +3,8 @@ import { defineStore } from 'pinia'
 import type { Cone, ConeColour, ConeState, ServerMessage, Track } from '@shared/messages'
 import * as api from '@/api'
 
+const edited = (a: Cone, b: Cone) => a.x !== b.x || a.y !== b.y || a.colour !== b.colour
+
 /**
  * The open track's digital twin. `track` is what the map shows: the saved track plus any edits not
  * saved yet. Edits stay local until `save()` sends them all at once; `revert()` drops them.
@@ -14,6 +16,9 @@ export const useTwinStore = defineStore('twin', () => {
   const lastUpdate = ref<Date | null>(null)
   const error = ref<string | null>(null)
   const saving = ref(false)
+  const connected = ref(false)
+  /** Delay from the placer's tap to this page, per live confirmation, in ms (H3 of the paper: median ≤ 1 s). */
+  const delays = ref<number[]>([])
   let disconnect: (() => void) | null = null
 
   function show(t: Track) {
@@ -24,22 +29,42 @@ export const useTwinStore = defineStore('twin', () => {
     if (!t.cones.some((c) => c.id === selectedId.value)) selectedId.value = null
   }
 
-  // Server messages describe saved data, so they update both the saved track and the one on screen.
-  function apply(msg: ServerMessage) {
-    lastUpdate.value = new Date()
-    if (msg.type === 'snapshot') return show(msg.track)
-    for (const t of [track.value, saved.value]) {
-      if (!t || t.id !== msg.trackId) continue
-      if (msg.type === 'cone_upserted') {
-        const i = t.cones.findIndex((c) => c.id === msg.cone.id)
-        if (i >= 0) t.cones[i] = { ...msg.cone }
-        else t.cones.push({ ...msg.cone })
-      } else {
-        t.cones = t.cones.filter((c) => c.id !== msg.coneId)
-        if (selectedId.value === msg.coneId) selectedId.value = null
-      }
-      t.coneCount = t.cones.length
+  /** Takes a new saved version and puts the edits not saved yet on top of it. */
+  function rebase(next: Track) {
+    const before = new Map((saved.value?.cones ?? []).map((c) => [c.id, c]))
+    const draft = new Map((track.value?.cones ?? []).map((c) => [c.id, c]))
+    const cones = next.cones.flatMap((c) => {
+      const was = before.get(c.id)
+      const mine = draft.get(c.id)
+      if (was && !mine) return [] // removed here
+      return was && mine && edited(was, mine) ? [mine] : [c]
+    })
+    // Cones added here; someone else may have saved a new cone with the same id meanwhile.
+    let free = Math.max(0, ...next.cones.map((c) => c.id), ...draft.keys())
+    const taken = new Set(next.cones.map((c) => c.id))
+    for (const c of draft.values()) {
+      if (!before.has(c.id)) cones.push(taken.has(c.id) ? { ...c, id: ++free } : c)
     }
+    const plain = structuredClone(toRaw(next))
+    track.value = { ...plain, cones: structuredClone(cones.map((c) => toRaw(c))), coneCount: cones.length }
+    saved.value = plain
+    if (!cones.some((c) => c.id === selectedId.value)) selectedId.value = null
+  }
+
+  function apply(msg: ServerMessage) {
+    if (msg.type === 'ack') return
+    lastUpdate.value = new Date()
+    if (msg.type === 'snapshot') return rebase(msg.track)
+    const now = saved.value
+    if (!now || now.id !== msg.trackId) return
+    const id = msg.type === 'cone_upserted' ? msg.cone.id : msg.coneId
+    const cones = now.cones.filter((c) => c.id !== id)
+    if (msg.type === 'cone_upserted') {
+      cones.push(msg.cone)
+      cones.sort((a, b) => a.id - b.id)
+      if (msg.cone.confirmedAt) delays.value.push(Date.now() - Date.parse(msg.cone.confirmedAt))
+    }
+    rebase({ ...now, cones: cones.map((c) => toRaw(c)), coneCount: cones.length })
   }
 
   let opening = 0
@@ -52,7 +77,7 @@ export const useTwinStore = defineStore('twin', () => {
       if (ticket !== opening) return // another track was opened meanwhile
       show(t)
       lastUpdate.value = new Date()
-      disconnect = api.connectTrack(trackId, apply)
+      disconnect = api.connectTrack(trackId, apply, (on) => (connected.value = on))
     } catch (e) {
       if (ticket === opening) error.value = e instanceof Error ? e.message : String(e)
     }
@@ -66,6 +91,8 @@ export const useTwinStore = defineStore('twin', () => {
     saved.value = null
     selectedId.value = null
     lastUpdate.value = null
+    connected.value = false
+    delays.value = []
   }
 
   const live = computed(() => track.value?.activeSessionId != null)
@@ -79,7 +106,7 @@ export const useTwinStore = defineStore('twin', () => {
   const total = computed(() => track.value?.cones.length ?? 0)
   const done = computed(() => counts.value.placed + counts.value.verified + counts.value.wrong_colour)
   const alerts = computed(() =>
-    (track.value?.cones ?? []).filter((c) => c.state === 'wrong_colour' || c.state === 'missing'),
+    (track.value?.cones ?? []).filter((c) => ['wrong_colour', 'missing', 'placed'].includes(c.state)),
   )
 
   /** Cones added, removed, moved or recoloured since the last save. */
@@ -89,7 +116,7 @@ export const useTwinStore = defineStore('twin', () => {
     let n = [...before.keys()].filter((id) => !now.some((c) => c.id === id)).length
     for (const c of now) {
       const b = before.get(c.id)
-      if (!b || b.x !== c.x || b.y !== c.y || b.colour !== c.colour) n++
+      if (!b || edited(b, c)) n++
     }
     return n
   })
@@ -99,8 +126,8 @@ export const useTwinStore = defineStore('twin', () => {
     const cones = track.value?.cones
     const i = cones?.findIndex((c) => c.id === coneId) ?? -1
     if (!cones || i < 0) return
-    const { offsetCm: _o, foundColour: _f, ...cone } = cones[i]!
-    cones[i] = { ...cone, ...change, state: 'planned' }
+    const { id, x, y, colour } = cones[i]!
+    cones[i] = { id, x, y, colour, ...change, state: 'planned' }
   }
 
   function addCone(x: number, y: number, colour: ConeColour) {
@@ -124,7 +151,8 @@ export const useTwinStore = defineStore('twin', () => {
     saving.value = true
     error.value = null
     try {
-      show(await api.saveCones(t.id, t.cones.map(({ id, x, y, colour }) => ({ id, x, y, colour }))))
+      const sent = await api.saveCones(t.id, t.cones.map(({ id, x, y, colour }) => ({ id, x, y, colour })))
+      if (track.value?.id === sent.id) show(sent)
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
     } finally {
@@ -136,8 +164,27 @@ export const useTwinStore = defineStore('twin', () => {
     if (saved.value) show(saved.value)
   }
 
+  const medianDelayMs = computed(() => {
+    const d = [...delays.value].sort((a, b) => a - b)
+    return d.length ? Math.round(d[Math.floor((d.length - 1) / 2)]!) : null
+  })
+
+  async function endSession() {
+    const id = track.value?.activeSessionId
+    if (!id) return
+    try {
+      await api.finishSession(id) // the server then sends a snapshot without the session
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  async function rename(name: string) {
+    if (track.value) rebase(await api.renameTrack(track.value.id, name))
+  }
+
   return {
-    track, selectedId, selected, lastUpdate, error, saving, live, counts, total, done, alerts, changes,
+    track, selectedId, selected, lastUpdate, error, saving, live, connected, delays, medianDelayMs, endSession, rename, counts, total, done, alerts, changes,
     apply, open, close, save, revert, addCone, removeCone,
     moveCone: (coneId: number, x: number, y: number) => edit(coneId, { x, y }),
     setColour: (coneId: number, colour: ConeColour) => edit(coneId, { colour }),

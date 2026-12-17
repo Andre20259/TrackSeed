@@ -19,11 +19,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -33,15 +28,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import ei.ulo.trackseedmobile.data.MockData
-import ei.ulo.trackseedmobile.data.TrackRepository
-import ei.ulo.trackseedmobile.ui.screens.AlignmentScreen
-import ei.ulo.trackseedmobile.ui.screens.CarRecognitionScreen
-import ei.ulo.trackseedmobile.ui.screens.ConeCheckScreen
 import ei.ulo.trackseedmobile.ui.screens.HistoryScreen
 import ei.ulo.trackseedmobile.ui.screens.HomeScreen
-import ei.ulo.trackseedmobile.ui.screens.LiveProgressScreen
-import ei.ulo.trackseedmobile.ui.screens.PlacementScreen
+import ei.ulo.trackseedmobile.ui.screens.PlaceScreen
 import ei.ulo.trackseedmobile.ui.screens.SessionReportScreen
 import ei.ulo.trackseedmobile.ui.screens.SettingsScreen
 import ei.ulo.trackseedmobile.ui.screens.TrackDetailScreen
@@ -53,14 +42,10 @@ private object Routes {
     const val HISTORY = "history"
     const val SETTINGS = "settings"
     const val TRACK = "track/{id}"
-    const val ALIGN = "align"
     const val PLACE = "place"
-    const val CHECK = "check"
-    const val LIVE = "live"
-    const val CAR = "car"
     const val REPORT = "report/{id}"
     fun track(id: String) = "track/$id"
-    fun report(id: Int) = "report/$id"
+    fun report(id: String) = "report/$id"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
@@ -74,12 +59,10 @@ private val tabs = listOf(
 
 @Composable
 fun TrackSeedApp() {
-    val context = LocalContext.current
-    val repo = remember { TrackRepository(context.applicationContext) }
+    val app = LocalContext.current.applicationContext as TrackSeedApplication
+    val repo = app.tracks
     val nav = rememberNavController()
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
-    var cone by rememberSaveable { mutableIntStateOf(119) }
-    val sessions = remember { MockData.sessions.toMutableStateList() }
 
     fun openTab(target: String) = nav.navigate(target) {
         popUpTo(Routes.HOME) { saveState = true }
@@ -109,64 +92,33 @@ fun TrackSeedApp() {
         NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
             composable(Routes.HOME) {
                 HomeScreen(
-                    repo = repo,
+                    app = app,
                     onContinue = { nav.navigate(Routes.PLACE) },
                     onOpenTrack = { nav.navigate(Routes.track(it)) },
                     onSeeAll = { openTab(Routes.TRACKS) },
                 )
             }
             composable(Routes.TRACKS) { TracksScreen(repo, onOpenTrack = { nav.navigate(Routes.track(it)) }) }
-            composable(Routes.HISTORY) {
-                HistoryScreen(
-                    sessions = sessions,
-                    onOpen = { nav.navigate(Routes.report(it)) },
-                    onDelete = { sessions.remove(it) },
-                )
-            }
-            composable(Routes.SETTINGS) { SettingsScreen(repo) }
+            composable(Routes.HISTORY) { HistoryScreen(repo, onOpen = { nav.navigate(Routes.report(it)) }) }
+            composable(Routes.SETTINGS) { SettingsScreen(app) }
 
             composable(Routes.TRACK, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 TrackDetailScreen(
-                    repo = repo,
+                    app = app,
                     id = entry.arguments?.getString("id").orEmpty(),
                     onBack = { nav.popBackStack() },
-                    onStart = { nav.navigate(Routes.ALIGN) },
+                    onPlace = { nav.navigate(Routes.PLACE) },
                 )
-            }
-            composable(Routes.ALIGN) {
-                AlignmentScreen(onAligned = { nav.navigate(Routes.PLACE) { popUpTo(Routes.ALIGN) { inclusive = true } } })
             }
             composable(Routes.PLACE) {
-                PlacementScreen(
-                    cone = cone,
-                    onConeSeen = { nav.navigate(Routes.CHECK) },
-                    onSkip = { cone++ },
-                    onMap = { nav.navigate(Routes.LIVE) },
+                PlaceScreen(
+                    app = app,
+                    onLeave = { nav.popBackStack(Routes.PLACE, inclusive = true) },
+                    onFinished = { id -> nav.navigate(Routes.report(id)) { popUpTo(Routes.HOME) } },
                 )
             }
-            composable(Routes.CHECK) {
-                ConeCheckScreen(cone = cone, onNext = {
-                    cone++
-                    nav.popBackStack()
-                })
-            }
-            composable(Routes.LIVE) {
-                LiveProgressScreen(onBack = { nav.popBackStack() }, onFinish = { nav.navigate(Routes.CAR) })
-            }
-            composable(Routes.CAR) {
-                CarRecognitionScreen(onConfirm = { car ->
-                    // Today's session is always id 0 in the sample data.
-                    sessions.removeAll { it.id == 0 }
-                    sessions.add(0, MockData.sessions.first().copy(car = car))
-                    nav.navigate(Routes.report(0)) { popUpTo(Routes.HOME) }
-                })
-            }
-            composable(Routes.REPORT, arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
-                val id = entry.arguments?.getInt("id") ?: 0
-                SessionReportScreen(
-                    session = sessions.firstOrNull { it.id == id } ?: MockData.sessions.first(),
-                    onBack = { nav.popBackStack() },
-                )
+            composable(Routes.REPORT, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                SessionReportScreen(app, entry.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() })
             }
         }
     }

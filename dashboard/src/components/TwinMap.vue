@@ -160,6 +160,15 @@ function onGround(e: PointerEvent) {
       @pointerleave="hoveredId = null"
     >
       <circle :cx="at(c).x" :cy="-at(c).y" :r="r * 3" fill="transparent" />
+      <line
+        v-if="c.measuredX != null && c.measuredY != null && c.state !== 'verified'"
+        class="offset"
+        :x1="c.x"
+        :y1="-c.y"
+        :x2="c.measuredX"
+        :y2="-c.measuredY"
+        :stroke-width="r * 0.4"
+      />
       <circle
         v-if="c.id === selectedId"
         class="ring-selected"
@@ -169,7 +178,7 @@ function onGround(e: PointerEvent) {
         :stroke-width="r * 0.6"
       />
       <circle
-        v-if="c.state === 'wrong_colour' || c.state === 'missing'"
+        v-if="c.state === 'wrong_colour' || c.state === 'missing' || c.state === 'placed'"
         class="ring-alert"
         :cx="at(c).x"
         :cy="-at(c).y"
@@ -196,7 +205,7 @@ function onGround(e: PointerEvent) {
         :y="-aim.y + (nearBottom ? -r * 3 : r * 5)"
         :font-size="r * 3"
         :text-anchor="flipX ? 'end' : 'start'"
-      >Cone {{ aimCone.id }} · {{ COLOUR_LABEL[aimCone.colour].toLowerCase() }} · {{ STATE_LABEL[aimCone.state].toLowerCase() }}</text>
+      >Cone {{ aimCone.id }} · {{ COLOUR_LABEL[aimCone.colour].toLowerCase() }} · {{ STATE_LABEL[aimCone.state].toLowerCase() }}{{ aimCone.offsetCm == null ? '' : ` · ${aimCone.offsetCm} cm off` }}</text>
     </g>
   </svg>
 </template>
@@ -224,6 +233,7 @@ function onGround(e: PointerEvent) {
   fill: none;
   stroke: rgb(var(--v-theme-primary));
 }
+.offset,
 .ring-alert {
   fill: none;
   stroke: rgb(var(--v-theme-error));

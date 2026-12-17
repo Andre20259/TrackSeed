@@ -114,4 +114,20 @@ describe('twin store edits', () => {
     twin.addCone(1, 1, 'blue')
     expect(twin.track?.cones.map((c) => c.id)).toEqual([1, 3])
   })
+
+  it('keeps unsaved edits while the placer works, also after a reconnect', () => {
+    const twin = editedTwin() // cone 1 moved, cone 2 removed, cone 3 added
+    const verified = { id: 1, x: 0, y: 0, colour: 'blue', state: 'verified', offsetCm: 4 } as const
+    twin.apply({ type: 'cone_upserted', trackId: 't1', cone: verified })
+    expect(twin.track?.cones[0]).toEqual({ id: 1, x: 4.5, y: 2, colour: 'blue', state: 'planned' })
+
+    // Someone else saved another cone 3 meanwhile: both stay, with different ids.
+    const other = { id: 3, x: 7, y: 7, colour: 'orange', state: 'planned' } as const
+    twin.apply({ type: 'snapshot', track: { ...structuredClone(track), cones: [verified, track.cones[1]!, other] } })
+    expect(twin.track?.cones.map((c) => [c.id, c.x])).toEqual([[1, 4.5], [3, 7], [4, 9]])
+    expect(twin.changes).toBe(3)
+
+    twin.revert()
+    expect(twin.track?.cones.map((c) => [c.id, c.state])).toEqual([[1, 'verified'], [2, 'planned'], [3, 'planned']])
+  })
 })

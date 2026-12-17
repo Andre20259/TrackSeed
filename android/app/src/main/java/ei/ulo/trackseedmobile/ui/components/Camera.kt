@@ -7,18 +7,9 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -43,7 +34,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,31 +47,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import ei.ulo.trackseedmobile.ui.theme.DetectionGreen
-
-/** Live back-camera preview (CameraX). Must be shown inside [CameraPermissionGate]. */
-@Composable
-fun CameraPreview(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val previewView = remember { PreviewView(context) }
-    DisposableEffect(lifecycleOwner) {
-        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-        val future = ProcessCameraProvider.getInstance(context)
-        future.addListener({
-            future.get().bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
-        }, ContextCompat.getMainExecutor(context))
-        // Unbind only this screen's preview: the next camera screen may already be bound during the transition.
-        onDispose { if (future.isDone) future.get().unbind(preview) }
-    }
-    AndroidView(factory = { previewView }, modifier = modifier)
-}
 
 /** Asks for the camera permission and shows [content] once it is granted. */
 @Composable
@@ -117,33 +86,6 @@ fun CameraPermissionGate(content: @Composable () -> Unit) {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
             )
         }) { Text("Open app settings") }
-    }
-}
-
-/**
- * Full-screen camera layout shared by the placement flow: live preview, a header card at the top,
- * an overlay area in the middle and a Material bottom sheet.
- */
-@Composable
-fun CameraScreen(
-    header: @Composable () -> Unit,
-    sheet: @Composable ColumnScope.() -> Unit,
-    onCameraTap: (() -> Unit)? = null,
-    overlay: @Composable BoxScope.() -> Unit = {},
-) {
-    CameraPermissionGate {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            CameraPreview(Modifier.fillMaxSize())
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.statusBarsPadding().padding(16.dp)) { header() }
-                Box(
-                    Modifier.weight(1f).fillMaxWidth()
-                        .then(if (onCameraTap != null) Modifier.clickable(onClick = onCameraTap) else Modifier),
-                    content = overlay,
-                )
-                CameraSheet(content = sheet)
-            }
-        }
     }
 }
 
@@ -207,17 +149,6 @@ fun ScanFrame(modifier: Modifier = Modifier, color: Color = DetectionGreen) {
                 drawLine(color, o, Offset(o.x + d.first * l, o.y), sw, StrokeCap.Round)
                 drawLine(color, o, Offset(o.x, o.y + d.second * l), sw, StrokeCap.Round)
             }
-    }
-}
-
-/** Labelled bounding box, as drawn by the on-device models. */
-@Composable
-fun DetectionBox(label: String, boxSize: DpSize, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Surface(color = DetectionGreen, contentColor = Color.Black, shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)) {
-            Text(label, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
-        }
-        Box(Modifier.size(boxSize).border(BorderStroke(3.dp, DetectionGreen), RoundedCornerShape(12.dp)))
     }
 }
 

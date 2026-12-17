@@ -12,7 +12,8 @@ android {
     defaultConfig {
         applicationId = "ei.ulo.trackseedmobile"
         minSdk = 26
-        targetSdk = 37
+        // shortcut: 37 blocks the local network (a backend on Wi-Fi) until the app asks for ACCESS_LOCAL_NETWORK; add that before raising this.
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
@@ -47,9 +48,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.androidx.camera.camera2)
-    implementation(libs.androidx.camera.lifecycle)
-    implementation(libs.androidx.camera.view)
+    implementation(libs.arsceneview)
+    implementation(libs.okhttp)
     testImplementation(libs.junit)
     // Android ships org.json only as stubs for unit tests; this is the real library for TrackJsonTest.
     testImplementation(libs.org.json)

@@ -1,5 +1,8 @@
 package ei.ulo.trackseedmobile.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -34,7 +38,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -51,53 +54,65 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ei.ulo.trackseedmobile.TrackSeedApplication
+import ei.ulo.trackseedmobile.data.ActiveSession
+import ei.ulo.trackseedmobile.data.AppSettings
 import ei.ulo.trackseedmobile.data.ConeColor
-import ei.ulo.trackseedmobile.data.MockData
+import ei.ulo.trackseedmobile.data.ConeState
 import ei.ulo.trackseedmobile.data.Session
 import ei.ulo.trackseedmobile.data.TrackRepository
 import ei.ulo.trackseedmobile.data.TrackType
-import ei.ulo.trackseedmobile.data.coneLayout
+import ei.ulo.trackseedmobile.data.formatDay
 import ei.ulo.trackseedmobile.ui.components.ConeDot
 import ei.ulo.trackseedmobile.ui.components.NoticeCard
 import ei.ulo.trackseedmobile.ui.components.TabHeader
 import ei.ulo.trackseedmobile.ui.components.TrackCard
-import ei.ulo.trackseedmobile.ui.components.TrackThumb
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // 02 Home
 @Composable
-fun HomeScreen(repo: TrackRepository, onContinue: () -> Unit, onOpenTrack: (String) -> Unit, onSeeAll: () -> Unit) {
+fun HomeScreen(app: TrackSeedApplication, onContinue: () -> Unit, onOpenTrack: (String) -> Unit, onSeeAll: () -> Unit) {
     // Read again each time Home is shown, so a track downloaded meanwhile appears.
-    val downloaded = remember { repo.downloaded() }
+    val downloaded = remember { app.tracks.downloaded() }
+    val live by app.live.state.collectAsStateWithLifecycle()
+    var discarding by remember { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { TabHeader("TrackSeed", "FS Team Leiria") }
-        // shortcut: the session card and "next cone" are samples until sessions come from the backend (step 4).
-        item { TodaySessionCard(Modifier.padding(horizontal = 16.dp)) }
-        item {
-            Button(onClick = onContinue, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(56.dp)) {
-                Icon(Icons.Outlined.ViewInAr, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Continue placing", style = MaterialTheme.typography.titleMedium)
+        live.problem?.let { item { NoticeCard(it, "OK", Modifier.padding(horizontal = 16.dp)) { app.live.dismissProblem() } } }
+        val session = live.session
+        if (session != null) {
+            item { SessionCard(session, connectionText(live), Modifier.padding(horizontal = 16.dp)) }
+            item {
+                Button(onClick = onContinue, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(56.dp)) {
+                    Icon(Icons.Outlined.ViewInAr, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Continue placing", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        } else {
+            item { Text("No session open. Choose a track to start one.", Modifier.padding(horizontal = 16.dp)) }
+            if (live.waiting > 0) {
+                item { NoticeCard("${live.waiting} actions are waiting for a connection to the server.", null, Modifier.padding(horizontal = 16.dp)) }
             }
         }
-        item {
-            OutlinedCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                ListItem(
-                    headlineContent = { Text("Next: cone 119 · Blue") },
-                    supportingContent = { Text("72 left to place · 3 left to check") },
-                    leadingContent = { ConeDot(ConeColor.Blue, 40.dp) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-            }
+        if (session != null || live.waiting > 0) {
+            item { TextButton(onClick = { discarding = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Discard from this phone") } }
         }
         item {
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -121,35 +136,55 @@ fun HomeScreen(repo: TrackRepository, onContinue: () -> Unit, onOpenTrack: (Stri
             }
         }
     }
+
+    if (discarding) AlertDialog(
+        onDismissRequest = { discarding = false },
+        title = { Text("Discard this session?") },
+        text = {
+            Text(
+                (if (live.waiting > 0) "${live.waiting} actions never reached the server and are lost for good. " else "") +
+                    "What the server already has stays there; end that session in the dashboard.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                discarding = false
+                app.live.discard()
+            }) { Text("Discard", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { discarding = false }) { Text("Keep") } },
+    )
 }
 
 @Composable
-private fun TodaySessionCard(modifier: Modifier) {
+private fun SessionCard(session: ActiveSession, connection: String, modifier: Modifier) {
     val c = MaterialTheme.colorScheme
+    val progress = if (session.cones.isEmpty()) 0f else session.done / session.cones.size.toFloat()
     Card(
         modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = c.inverseSurface, contentColor = c.inverseOnSurface),
     ) {
         Column(Modifier.padding(20.dp)) {
-            Text("TODAY'S SESSION", style = MaterialTheme.typography.labelLarge, color = c.inverseOnSurface.copy(alpha = 0.7f))
+            Text("OPEN SESSION · ${connection.uppercase()}", style = MaterialTheme.typography.labelLarge, color = c.inverseOnSurface.copy(alpha = 0.7f))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Autocross v3", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                Text("62%", style = MaterialTheme.typography.headlineSmall, color = c.inversePrimary)
+                Text(session.trackName, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.headlineSmall, color = c.inversePrimary)
             }
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(
-                progress = { 0.62f },
+                progress = { progress },
                 modifier = Modifier.fillMaxWidth().height(8.dp),
                 color = c.inversePrimary,
                 trackColor = c.inverseOnSurface.copy(alpha = 0.2f),
             )
             Spacer(Modifier.height(8.dp))
-            Text("118 of 190 cones placed", style = MaterialTheme.typography.bodyMedium)
+            Text("${session.done} of ${session.cones.size} cones placed", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                ConeCount(ConeColor.Blue, "52/80")
-                ConeCount(ConeColor.Yellow, "54/80")
-                ConeCount(ConeColor.Orange, "12/30")
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                ConeColor.entries.forEach { color ->
+                    val all = session.cones.filter { it.color == color }
+                    if (all.isNotEmpty()) ConeCount(color, "${all.count { it.state != ConeState.Planned }}/${all.size}")
+                }
             }
         }
     }
@@ -181,7 +216,7 @@ fun TracksScreen(repo: TrackRepository, onOpenTrack: (String) -> Unit) {
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { TabHeader("Tracks", if (list == null) "Loading…" else "Team library · ${tracks.size} tracks") }
         list?.offlineReason?.let { reason ->
-            item { NoticeCard("$reason. Showing the tracks downloaded on this phone.", "Retry", Modifier.padding(horizontal = 16.dp)) { reload++ } }
+            item { NoticeCard("${reason.trimEnd('.')}. Showing the tracks downloaded on this phone.", "Retry", Modifier.padding(horizontal = 16.dp)) { reload++ } }
         }
         item {
             OutlinedTextField(
@@ -229,29 +264,39 @@ fun TracksScreen(repo: TrackRepository, onOpenTrack: (String) -> Unit) {
 
 // 11 History
 @Composable
-fun HistoryScreen(sessions: List<Session>, onOpen: (Int) -> Unit, onDelete: (Session) -> Unit) {
+fun HistoryScreen(repo: TrackRepository, onOpen: (String) -> Unit) {
+    var reload by remember { mutableIntStateOf(0) }
+    var sessions by remember { mutableStateOf<List<Session>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     var car by rememberSaveable { mutableStateOf<String?>(null) }
-    val shown = sessions.filter { car == null || it.car == car }
+    var deleting by remember { mutableStateOf<Session?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(reload) {
+        runCatching { repo.sessions() }.onSuccess { sessions = it; error = null }.onFailure { error = it.message }
+    }
+    val all = sessions.orEmpty()
+    val shown = all.filter { car == null || it.car == car }
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { TabHeader("History", "${sessions.size} sessions this season") }
-        item {
+        item { TabHeader("History", sessions?.let { "${it.size} sessions" }) }
+        error?.let { item { NoticeCard(it, "Retry", Modifier.padding(horizontal = 16.dp)) { reload++ } } }
+        if (sessions == null && error == null) item { LinearProgressIndicator(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) }
+        val cars = all.map { it.car }.filter { it.isNotEmpty() }.distinct()
+        if (cars.isNotEmpty()) item {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = car == null, onClick = { car = null }, label = { Text("All cars") })
-                MockData.cars.forEach { c ->
-                    FilterChip(selected = car == c.name, onClick = { car = c.name }, label = { Text(c.name) })
-                }
+                cars.forEach { c -> FilterChip(selected = car == c, onClick = { car = c }, label = { Text(c) }) }
             }
         }
         items(shown, key = { it.id }) { s ->
-            SwipeToDelete(onDelete = { onDelete(s) }) {
-                val track = MockData.track(s.trackId)
+            SwipeToDelete(onDelete = { deleting = s }) {
                 ElevatedCard(onClick = { onOpen(s.id) }, modifier = Modifier.fillMaxWidth()) {
                     ListItem(
-                        headlineContent = { Text(track.name, style = MaterialTheme.typography.titleMedium) },
-                        supportingContent = { Text("${s.date} · setup ${s.setupMin} min") },
-                        leadingContent = { TrackThumb(coneLayout(track.type)) },
+                        headlineContent = { Text(s.trackName, style = MaterialTheme.typography.titleMedium) },
+                        supportingContent = {
+                            Text("${formatDay(s.startedAt)} · ${s.setupMin?.let { "setup $it min" } ?: "live"} · ${s.placed}/${s.coneCount} cones")
+                        },
                         trailingContent = {
-                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            if (s.car.isNotEmpty()) Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                                 Text(s.car, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
                             }
                         },
@@ -260,15 +305,29 @@ fun HistoryScreen(sessions: List<Session>, onOpen: (Int) -> Unit, onDelete: (Ses
                 }
             }
         }
-        item {
+        if (sessions != null) item {
             Text(
-                "Swipe left on a session to delete it",
+                if (all.isEmpty()) "No sessions yet." else "Swipe left on a session to delete it",
                 Modifier.fillMaxWidth().padding(16.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
         }
+    }
+    deleting?.let { s ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete this session?") },
+            text = { Text("The report of ${s.trackName} (${formatDay(s.startedAt)}) is deleted for the whole team. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    scope.launch { runCatching { repo.deleteSession(s.id) }.onFailure { error = it.message }.onSuccess { reload++ } }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -277,7 +336,10 @@ fun HistoryScreen(sessions: List<Session>, onOpen: (Int) -> Unit, onDelete: (Ses
 private fun SwipeToDelete(onDelete: () -> Unit, content: @Composable () -> Unit) {
     val state = rememberSwipeToDismissBoxState()
     LaunchedEffect(state.currentValue) {
-        if (state.currentValue == SwipeToDismissBoxValue.EndToStart) onDelete()
+        if (state.currentValue == SwipeToDismissBoxValue.EndToStart) {
+            onDelete()
+            state.reset() // the card comes back: deleting still has to be confirmed
+        }
     }
     SwipeToDismissBox(
         state = state,
@@ -298,36 +360,61 @@ private fun SwipeToDelete(onDelete: () -> Unit, content: @Composable () -> Unit)
 
 // 12 Settings
 @Composable
-fun SettingsScreen(repo: TrackRepository) {
-    // shortcut: these placement settings live only in memory, move to DataStore when the features use them.
-    var tolerance by rememberSaveable { mutableFloatStateOf(15f) }
-    var haptics by rememberSaveable { mutableStateOf(true) }
-    var arrows by rememberSaveable { mutableStateOf(true) }
-    var wifiOnly by rememberSaveable { mutableStateOf(false) }
-    var server by rememberSaveable { mutableStateOf(repo.serverUrl) }
-    val offline = remember { repo.downloaded().size }
-    val offlineKb = remember { repo.downloadedBytes() / 1024.0 }
+fun SettingsScreen(app: TrackSeedApplication) {
+    val settings = app.settings
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var server by rememberSaveable { mutableStateOf(settings.serverUrl) }
+    var token by remember { mutableStateOf(settings.teamToken) }
+    var placer by rememberSaveable { mutableStateOf(settings.placer) }
+    var tolerance by remember { mutableFloatStateOf(settings.toleranceCm.toFloat()) }
+    var markerWidth by remember { mutableFloatStateOf(settings.markerWidthM) }
+    var haptics by remember { mutableStateOf(settings.haptics) }
+    var arrow by remember { mutableStateOf(settings.arrow) }
+    var saveImages by remember { mutableStateOf(settings.saveImages) }
+    var images by remember { mutableIntStateOf(app.dataset.count) }
+    var clearing by remember { mutableStateOf(false) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri)!!.use { app.dataset.export(it) } }
+            }
+            val text = if (result.isSuccess) "Pictures exported" else "Export failed: ${result.exceptionOrNull()?.message}"
+            Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        }
+    }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { TabHeader("Settings") }
         item { SectionLabel("Server") }
         item {
             SettingsCard {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = server,
                         onValueChange = {
                             server = it
-                            repo.serverUrl = it
+                            settings.serverUrl = it
                         },
                         label = { Text("Backend address") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = token,
+                        onValueChange = {
+                            token = it
+                            settings.teamToken = it
+                        },
+                        label = { Text("Team token (if the server asks for one)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Text(
-                        "Emulator or USB phone: ${TrackRepository.DEFAULT_SERVER} after running " +
+                        "Emulator or USB phone: ${AppSettings.DEFAULT_SERVER} after running " +
                             "\"adb reverse tcp:3000 tcp:3000\" on the PC. Phone on Wi-Fi: the PC's address, " +
                             "e.g. http://192.168.1.20:3000, with the backend started with HOST=0.0.0.0.",
                         style = MaterialTheme.typography.bodySmall,
@@ -339,17 +426,56 @@ fun SettingsScreen(repo: TrackRepository) {
         item { SectionLabel("Placement") }
         item {
             SettingsCard {
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    OutlinedTextField(
+                        value = placer,
+                        onValueChange = {
+                            placer = it.take(80)
+                            settings.placer = placer.trim()
+                        },
+                        label = { Text("Placer's name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(16.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Position tolerance", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         Text("${tolerance.roundToInt()} cm", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     }
-                    Slider(value = tolerance, onValueChange = { tolerance = it }, valueRange = 5f..30f, steps = 4)
+                    Slider(
+                        value = tolerance,
+                        onValueChange = { tolerance = it },
+                        onValueChangeFinished = { settings.toleranceCm = tolerance.roundToInt() },
+                        valueRange = 5f..30f,
+                        steps = 4,
+                    )
+                    Text("Used from the next session on.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(16.dp))
+                    Text("Printed markers", style = MaterialTheme.typography.bodyLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("A3 · 27 cm" to AppSettings.MARKER_A3_M, "A4 · 18 cm" to AppSettings.MARKER_A4_M).forEach { (label, width) ->
+                            FilterChip(selected = markerWidth == width, label = { Text(label) }, onClick = {
+                                markerWidth = width
+                                settings.markerWidthM = width
+                            })
+                        }
+                    }
+                    Text(
+                        "Measure the black frame: a different size puts every cone in the wrong place.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 HorizontalDivider()
-                SwitchRow("Haptic feedback", haptics) { haptics = it }
+                SwitchRow("Haptic feedback", haptics) {
+                    haptics = it
+                    settings.haptics = it
+                }
                 HorizontalDivider()
-                SwitchRow("Guide arrows in AR", arrows) { arrows = it }
+                SwitchRow("Guide arrow in AR", arrow) {
+                    arrow = it
+                    settings.arrow = it
+                }
             }
         }
         item { SectionLabel("Data") }
@@ -357,26 +483,43 @@ fun SettingsScreen(repo: TrackRepository) {
             SettingsCard {
                 ListItem(
                     headlineContent = { Text("Offline tracks") },
-                    trailingContent = { Text(String.format(Locale.US, "%d · %.0f KB", offline, offlineKb)) },
+                    trailingContent = {
+                        Text(remember { String.format(Locale.US, "%d · %.0f KB", app.tracks.downloaded().size, app.tracks.downloadedBytes() / 1024.0) })
+                    },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
                 HorizontalDivider()
-                SwitchRow("Sync only on Wi-Fi", wifiOnly) { wifiOnly = it }
-            }
-        }
-        item { SectionLabel("Models (updated remotely)") }
-        item {
-            SettingsCard {
-                listOf("Cone check v1.2", "CarNet v0.3").forEach { model ->
-                    ListItem(
-                        headlineContent = { Text(model) },
-                        trailingContent = { Text("on device") },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    )
+                SwitchRow("Keep a picture of each cone, for training", saveImages) {
+                    saveImages = it
+                    settings.saveImages = it
                 }
+                ListItem(
+                    headlineContent = { Text("$images pictures") },
+                    supportingContent = { Text(remember(images) { String.format(Locale.US, "%.1f MB, on this phone only", app.dataset.bytes / 1e6) }) },
+                    trailingContent = {
+                        Row {
+                            TextButton(enabled = images > 0, onClick = { export.launch("trackseed-cones.zip") }) { Text("Export") }
+                            TextButton(enabled = images > 0, onClick = { clearing = true }) { Text("Delete") }
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
             }
         }
     }
+    if (clearing) AlertDialog(
+        onDismissRequest = { clearing = false },
+        title = { Text("Delete $images pictures?") },
+        text = { Text("Export them first if you still need them for training. This cannot be undone.") },
+        confirmButton = {
+            TextButton(onClick = {
+                clearing = false
+                app.dataset.clear()
+                images = app.dataset.count
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable

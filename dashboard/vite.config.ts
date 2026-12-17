@@ -13,7 +13,8 @@ export default defineConfig({
     vueDevTools(),
   ],
   server: {
-    proxy: { '/api': 'http://localhost:3000' },
+    // The object form keeps the browser's Host header, which the backend compares with the WebSocket's origin.
+    proxy: { '/api': { target: 'http://localhost:3000', ws: true } },
   },
   resolve: {
     alias: {

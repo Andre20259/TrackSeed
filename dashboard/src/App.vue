@@ -1,16 +1,33 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { TrackSummary } from '@shared/messages'
-import { listTracks } from '@/api'
+import { listTracks, login, needsToken } from '@/api'
 
 const drawer = ref<boolean | null>(null)
 const liveTrack = ref<TrackSummary | null>(null)
 
-onMounted(async () => {
+async function refreshLive() {
   // The Tracks page reports a missing backend; the sidebar just shows no live track.
   const tracks = await listTracks().catch(() => [])
   liveTrack.value = tracks.find((t) => t.activeSessionId != null) ?? null
+}
+let timer: ReturnType<typeof setInterval>
+onMounted(() => {
+  refreshLive()
+  timer = setInterval(() => !needsToken.value && refreshLive(), 10_000)
 })
+onBeforeUnmount(() => clearInterval(timer))
+
+const token = ref('')
+const tokenError = ref<string | null>(null)
+async function signIn() {
+  try {
+    await login(token.value.trim())
+    location.reload() // every page then loads its data again, signed in
+  } catch (e) {
+    tokenError.value = e instanceof Error ? e.message : String(e)
+  }
+}
 </script>
 
 <template>
@@ -60,6 +77,20 @@ onMounted(async () => {
     <v-main>
       <router-view />
     </v-main>
+
+    <v-dialog :model-value="needsToken" max-width="420" persistent>
+      <v-card title="Sign in" subtitle="This TrackSeed server asks for your team's token.">
+        <v-form @submit.prevent="signIn">
+          <v-card-text>
+            <v-text-field v-model="token" label="Team token" type="password" autofocus :error-messages="tokenError ?? []" />
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn color="primary" variant="flat" text="Sign in" type="submit" :disabled="!token.trim()" />
+          </v-card-actions>
+        </v-form>
+      </v-card>
+    </v-dialog>
   </v-app>
 </template>
 

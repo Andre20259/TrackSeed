@@ -1,4 +1,4 @@
-# Local development: only the database runs in Docker for now. Start it with: docker compose up -d
+# Local development: only the database runs in Docker. Start it with: docker compose up -d (production: docker-compose.prod.yml)
 services:
   db:
     image: postgres:17-alpine
