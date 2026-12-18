@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Cone } from '@shared/messages'
 import { COLOUR_LABEL, CONE_HEX, CONE_SCALE, STATE_LABEL } from '@/lib/cones'
 
@@ -37,8 +37,44 @@ const box = computed(() => {
   const pad = Math.max(maxX - minX, maxY - minY, 10) * 0.08
   return { x: minX - pad, y: -maxY - pad, w: maxX - minX + 2 * pad, h: maxY - minY + 2 * pad }
 })
-const r = computed(() => Math.max(box.value.w, box.value.h) / 150)
-const scaleM = computed(() => (box.value.w > 120 ? 50 : box.value.w > 40 ? 10 : 5))
+
+// Zoom: `vb` is the part of `box` on show. Cones, labels and the scale bar follow `vb`, so they keep their size on screen.
+const zoom = ref(1)
+const centre = ref<{ x: number; y: number } | null>(null) // null: the middle of the track
+const maxZoom = computed(() => Math.max(1, Math.max(box.value.w, box.value.h) / 4)) // down to 4 m across
+const vb = computed(() => {
+  const b = box.value
+  const w = b.w / zoom.value
+  const h = b.h / zoom.value
+  const c = centre.value ?? { x: b.x + b.w / 2, y: b.y + b.h / 2 }
+  return { x: c.x - w / 2, y: c.y - h / 2, w, h }
+})
+const r = computed(() => Math.max(vb.value.w, vb.value.h) / 150)
+const scaleM = computed(() => (vb.value.w > 120 ? 50 : vb.value.w > 40 ? 10 : vb.value.w > 12 ? 5 : 1))
+
+/** Zooms by `factor`, keeping the drawing point `p` (default: the middle) where it is on screen. */
+function zoomBy(factor: number, p?: { x: number; y: number }) {
+  const v = vb.value
+  const c = { x: v.x + v.w / 2, y: v.y + v.h / 2 }
+  const at = p ?? c
+  const z = Math.min(maxZoom.value, Math.max(1, zoom.value * factor))
+  const k = zoom.value / z
+  zoom.value = z
+  centre.value = z === 1 ? null : { x: at.x - (at.x - c.x) * k, y: at.y - (at.y - c.y) * k }
+}
+function resetZoom() {
+  zoom.value = 1
+  centre.value = null
+}
+function onWheel(e: WheelEvent) {
+  const m = svg.value?.getScreenCTM()
+  if (!m) return
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse())
+  zoomBy(Math.exp(-e.deltaY * 0.002), p)
+}
+
+// Dragging empty ground pans; a click without moving still clears the selection.
+const pan = ref<{ sx: number; sy: number; c: { x: number; y: number }; k: number; moved: boolean } | null>(null)
 
 const round2 = (v: number) => Math.round(v * 100) / 100
 
@@ -62,10 +98,10 @@ const aimCone = computed(() => {
 const aim = computed(() => drag.value ?? pointer.value)
 // The whole map window in drawing units. It is larger than `box` when the window's shape differs from the
 // track's (the drawing is centred), so the crosshair uses this to reach every edge.
-const view = ref(box.value)
+const view = ref(vb.value)
 function measureView() {
   const el = svg.value
-  const m = el?.getScreenCTM()
+  const m = el?.getScreenCTM?.() // not in jsdom
   if (!el || !m) return
   const rect = el.getBoundingClientRect()
   const inv = m.inverse()
@@ -108,7 +144,18 @@ function onConeDown(e: PointerEvent, c: Cone) {
   drag.value = { id: c.id, x: c.x, y: c.y }
 }
 
+// The crosshair spans the map window, which changes with the zoom.
+watch(vb, () => nextTick(measureView))
+
 function onMove(e: PointerEvent) {
+  const pn = pan.value
+  if (pn) {
+    const dx = e.clientX - pn.sx
+    const dy = e.clientY - pn.sy
+    if (Math.abs(dx) + Math.abs(dy) > 4) pn.moved = true
+    if (pn.moved) centre.value = { x: pn.c.x - dx * pn.k, y: pn.c.y - dy * pn.k }
+    return
+  }
   measureView()
   const p = toWorld(e)
   pointer.value = p
@@ -116,6 +163,9 @@ function onMove(e: PointerEvent) {
 }
 
 function onUp() {
+  const pn = pan.value
+  pan.value = null
+  if (pn && !pn.moved) emit('select', null)
   const d = drag.value
   drag.value = null
   const c = d && props.cones.find((x) => x.id === d.id)
@@ -123,28 +173,36 @@ function onUp() {
 }
 
 function onGround(e: PointerEvent) {
-  if (!props.adding) return emit('select', null)
+  if (!props.adding) {
+    const m = svg.value?.getScreenCTM()
+    if (!m) return emit('select', null)
+    const v = vb.value
+    svg.value!.setPointerCapture(e.pointerId)
+    pan.value = { sx: e.clientX, sy: e.clientY, c: { x: v.x + v.w / 2, y: v.y + v.h / 2 }, k: 1 / m.a, moved: false }
+    return
+  }
   const p = toWorld(e)
   if (p) emit('add', p.x, p.y)
 }
 </script>
 
 <template>
+  <div class="twin-map" :style="{ height }">
   <svg
     ref="svg"
-    class="twin-map"
-    :class="{ adding, editable }"
-    :viewBox="`${box.x} ${box.y} ${box.w} ${box.h}`"
-    :style="{ height }"
+    class="map-svg"
+    :class="{ adding, editable, panning: pan?.moved }"
+    :viewBox="`${vb.x} ${vb.y} ${vb.w} ${vb.h}`"
     role="img"
     aria-label="Top-down map of the track cones"
     @pointerdown="onGround"
     @pointermove="onMove"
     @pointerup="onUp"
-    @pointercancel="drag = null"
+    @pointercancel="drag = null; pan = null"
     @pointerleave="leave"
+    @wheel.prevent="onWheel"
   >
-    <g class="scale" :transform="`translate(${box.x + r * 4} ${box.y + box.h - r * 4})`">
+    <g class="scale" :transform="`translate(${vb.x + r * 4} ${vb.y + vb.h - r * 4})`">
       <line x1="0" :x2="scaleM" y1="0" y2="0" :stroke-width="r * 0.4" />
       <line x1="0" x2="0" :y1="-r" y2="0" :stroke-width="r * 0.4" />
       <line :x1="scaleM" :x2="scaleM" :y1="-r" y2="0" :stroke-width="r * 0.4" />
@@ -208,25 +266,47 @@ function onGround(e: PointerEvent) {
       >Cone {{ aimCone.id }} · {{ COLOUR_LABEL[aimCone.colour].toLowerCase() }} · {{ STATE_LABEL[aimCone.state].toLowerCase() }}{{ aimCone.offsetCm == null ? '' : ` · ${aimCone.offsetCm} cm off` }}</text>
     </g>
   </svg>
+  <div class="zoom-controls">
+    <v-btn icon="mdi-plus" size="small" density="comfortable" variant="tonal" aria-label="Zoom in" title="Zoom in (or scroll on the map)" :disabled="zoom >= maxZoom" @click="zoomBy(1.5)" />
+    <v-btn icon="mdi-minus" size="small" density="comfortable" variant="tonal" aria-label="Zoom out" title="Zoom out" :disabled="zoom <= 1" @click="zoomBy(1 / 1.5)" />
+    <v-btn icon="mdi-fit-to-screen-outline" size="small" density="comfortable" variant="tonal" aria-label="Show the whole track" title="Show the whole track" :disabled="zoom <= 1" @click="resetZoom" />
+  </div>
+  </div>
 </template>
 
 <style scoped>
 .twin-map {
+  position: relative;
+  width: 100%;
+}
+.map-svg {
   display: block;
   width: 100%;
+  height: 100%;
   touch-action: none;
   user-select: none;
 }
-.twin-map.adding {
+.map-svg.panning {
+  cursor: grabbing;
+}
+.zoom-controls {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.map-svg.adding {
   cursor: crosshair;
 }
 .cone {
   cursor: pointer;
 }
-.twin-map.editable .cone {
+.map-svg.editable .cone {
   cursor: grab;
 }
-.twin-map.adding .cone {
+.map-svg.adding .cone {
   cursor: crosshair;
 }
 .ring-selected {
