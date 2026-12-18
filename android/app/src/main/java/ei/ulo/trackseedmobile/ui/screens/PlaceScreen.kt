@@ -361,7 +361,7 @@ private fun ColumnScope.AlignSheet(tracker: ArTracker, markerB: Vec2, onMarkerB:
             title = { Text("Where is marker B?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Metres from marker A, in the track's own axes. The farther apart the markers, the better: at least 2 m, ideally 10 m or more.")
+                    Text("Metres from marker A, in the track's own axes. The farther apart the markers, the more accurate far cones are: 3 m suits a small track, a long one needs more.")
                     val keyboard = KeyboardOptions(keyboardType = KeyboardType.Text) // the number keyboard may lack the minus sign
                     OutlinedTextField(x, { x = it }, label = { Text("x (to the right on the map)") }, singleLine = true, isError = number(x) == null, keyboardOptions = keyboard)
                     OutlinedTextField(y, { y = it }, label = { Text("y (up on the map)") }, singleLine = true, isError = number(y) == null, keyboardOptions = keyboard)

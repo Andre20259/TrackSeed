@@ -19,7 +19,7 @@ The offset in the session report is **what the phone measured**. It includes non
 ## Position error
 
 1. Mark the track's origin and lay marker A on it, flat, with its centre on the point.
-2. Lay marker B at a known point, as far from A as practical, and enter its x and y in the alignment screen. With B at 10 m, 2 cm of error in B moves a cone 75 m away by 15 cm.
+2. Lay marker B at a known point, 3 m from A by default, and enter its x and y in the alignment screen. The error grows with the distance from the markers: 2 cm of error in B moves a cone 75 m away by about 50 cm with B at 3 m, and by 15 cm with B at 10 m.
 3. Place every cone with the app and finish the session.
 4. With the tape, measure the distance from each cone's centre to its planned point, set out from A and B by tape. Whoever measures should not see the app's numbers.
 5. In the dashboard open the session, press **CSV**, and fill in the `tapeErrorCm` column.

@@ -35,7 +35,7 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit { putFloat("markerWidthM", value) }
 
     /** Where marker B lies on this track, in the track's frame. Marker A is always at the origin. */
-    fun markerB(trackId: String) = Vec2(prefs.getFloat("bx:$trackId", 10f), prefs.getFloat("by:$trackId", 0f))
+    fun markerB(trackId: String) = Vec2(prefs.getFloat("bx:$trackId", 3f), prefs.getFloat("by:$trackId", 0f))
     fun setMarkerB(trackId: String, at: Vec2) = prefs.edit { putFloat("bx:$trackId", at.x).putFloat("by:$trackId", at.y) }
 
     companion object {
