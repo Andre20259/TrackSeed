@@ -77,7 +77,9 @@ export const useTwinStore = defineStore('twin', () => {
       if (ticket !== opening) return // another track was opened meanwhile
       show(t)
       lastUpdate.value = new Date()
-      disconnect = api.connectTrack(trackId, apply, (on) => (connected.value = on))
+      disconnect = api.connectTrack(trackId, apply, (on) => (connected.value = on), () => {
+        if (ticket === opening) error.value = 'This track no longer exists on the server.'
+      })
     } catch (e) {
       if (ticket === opening) error.value = e instanceof Error ? e.message : String(e)
     }

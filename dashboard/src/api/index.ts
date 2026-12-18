@@ -45,6 +45,7 @@ export function connectTrack(
   trackId: string,
   onMessage: (m: ServerMessage) => void,
   onConnected: (connected: boolean) => void,
+  onGone: () => void,
 ): () => void {
   const url = `${location.origin.replace(/^http/, 'ws')}/api/tracks/${encodeURIComponent(trackId)}/live`
   let socket: WebSocket
@@ -57,8 +58,9 @@ export function connectTrack(
       onConnected(true)
     }
     socket.onmessage = (e) => onMessage(JSON.parse(e.data))
-    socket.onclose = () => {
+    socket.onclose = (e) => {
       onConnected(false)
+      if (e.code === 4404) return onGone() // the track does not exist (any more): trying again cannot help
       retry = setTimeout(open, wait)
       wait = Math.min(wait * 2, 10_000)
     }

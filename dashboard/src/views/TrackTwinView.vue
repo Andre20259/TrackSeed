@@ -113,7 +113,7 @@ function commitPosition(axis: 'x' | 'y', value: string) {
         </div>
         <v-btn icon="mdi-rename-outline" variant="text" aria-label="Rename track" title="Rename track" @click="askName" />
         <v-btn icon="mdi-download-outline" variant="text" aria-label="Download as JSON" title="Download as JSON" @click="downloadJson" />
-        <v-chip v-if="!twin.connected" color="warning" variant="tonal" prepend-icon="mdi-connection">Reconnecting…</v-chip>
+        <v-chip v-if="!twin.connected && !twin.error" color="warning" variant="tonal" prepend-icon="mdi-connection">Reconnecting…</v-chip>
         <template v-else-if="twin.live">
           <v-chip color="success" variant="tonal" prepend-icon="mdi-access-point">Live · updated {{ ago }}</v-chip>
           <v-btn variant="outlined" prepend-icon="mdi-flag-checkered" text="End session" @click="ending = true" />
