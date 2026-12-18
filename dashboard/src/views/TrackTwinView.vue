@@ -98,7 +98,7 @@ function commitPosition(axis: 'x' | 'y', value: string) {
 </script>
 
 <template>
-  <v-container class="py-6" max-width="1400">
+  <v-container class="twin-page py-6" max-width="1400">
     <v-alert v-if="twin.error" type="error" variant="tonal" class="mb-4" closable :text="twin.error" />
 
     <template v-if="twin.track">
@@ -136,9 +136,9 @@ function commitPosition(axis: 'x' | 'y', value: string) {
         <v-btn color="primary" prepend-icon="mdi-content-save-outline" text="Save" :loading="twin.saving" @click="twin.save" />
       </v-sheet>
 
-      <v-row>
+      <v-row class="twin-body">
         <v-col cols="12" lg="8">
-          <v-card>
+          <v-card class="map-card">
             <v-toolbar density="comfortable" color="transparent">
               <v-switch v-model="editing" label="Edit track" color="primary" hide-details inset class="ml-4" />
               <template v-if="editing">
@@ -158,18 +158,20 @@ function commitPosition(axis: 'x' | 'y', value: string) {
               </template>
             </v-toolbar>
             <v-divider />
-            <TwinMap
-              :cones="twin.track.cones"
-              :selected-id="twin.selectedId"
-              :editable="editing"
-              :adding="adding"
-              height="min(68vh, 640px)"
-              @select="twin.selectedId = $event"
-              @move="twin.moveCone"
-              @add="onAdd"
-            />
+            <div class="map-area">
+              <TwinMap
+                :cones="twin.track.cones"
+                :selected-id="twin.selectedId"
+                :editable="editing"
+                :adding="adding"
+                height="100%"
+                @select="twin.selectedId = $event"
+                @move="twin.moveCone"
+                @add="onAdd"
+              />
+            </div>
             <v-divider />
-            <v-card-text class="d-flex flex-wrap ga-4 text-body-small">
+            <v-card-text class="map-legend d-flex flex-wrap ga-4 text-body-small">
               <span v-for="l in legend" :key="l.state" class="d-flex align-center ga-1">
                 <svg width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true">
                   <circle v-if="l.state === 'planned'" r="5" fill="none" :stroke="CONE_HEX.blue" stroke-width="2" />
@@ -184,7 +186,7 @@ function commitPosition(axis: 'x' | 'y', value: string) {
           </v-card>
         </v-col>
 
-        <v-col cols="12" lg="4" class="d-flex flex-column ga-4">
+        <v-col cols="12" lg="4" class="side-col d-flex flex-column ga-4">
           <v-card title="Progress">
             <v-card-text>
               <div class="d-flex align-baseline ga-2 mb-2">
@@ -332,5 +334,50 @@ function commitPosition(axis: 'x' | 'y', value: string) {
 }
 .legend-alert {
   stroke: rgb(var(--v-theme-error));
+}
+.map-area {
+  height: min(68vh, 640px);
+}
+/* Side by side (Vuetify's lg): the page fits the window, the map takes the height left, the side column scrolls. */
+@media (min-width: 1145px) {
+  .twin-page {
+    height: calc(100dvh - var(--v-layout-top, 56px));
+    display: flex;
+    flex-direction: column;
+  }
+  .twin-body {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .twin-body > .v-col {
+    max-height: 100%;
+  }
+  .map-card {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  .map-area {
+    flex: 1 1 0;
+    min-height: 0;
+    height: auto;
+    position: relative;
+  }
+  /* A percentage height would not resolve inside the flex item: pin the map to its edges instead. */
+  .map-area > .twin-map {
+    position: absolute;
+    inset: 0;
+  }
+  /* Vuetify lets card text grow; the map gets the spare height instead. */
+  .map-legend {
+    flex: none;
+  }
+  .side-col {
+    overflow-y: auto;
+  }
+  /* Cards keep their height; the column scrolls instead of squashing them. */
+  .side-col > * {
+    flex-shrink: 0;
+  }
 }
 </style>
