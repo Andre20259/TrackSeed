@@ -17,12 +17,12 @@ import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
-import com.google.ar.core.exceptions.NotYetAvailableException
 import ei.ulo.trackseedmobile.data.Alignment
 import ei.ulo.trackseedmobile.data.Box
 import ei.ulo.trackseedmobile.data.Cone
 import ei.ulo.trackseedmobile.data.ConeColor
 import ei.ulo.trackseedmobile.data.Vec2
+import io.github.sceneview.ar.arcore.cameraImage
 import io.github.sceneview.ar.arcore.toArgbBitmap
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
@@ -205,11 +205,7 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
 
     private fun picture(frame: Frame, camera: Camera, cone: Vec2, color: ConeColor): Picture? {
         val ground = alignment?.toGround(cone) ?: return null
-        val image = try {
-            frame.acquireCameraImage()
-        } catch (e: NotYetAvailableException) {
-            return null // the next frame will have one
-        }
+        val image = frame.cameraImage() ?: return null // the next frame will have one
         pendingPicture = null
         return image.use {
             val focal = camera.imageIntrinsics.focalLength

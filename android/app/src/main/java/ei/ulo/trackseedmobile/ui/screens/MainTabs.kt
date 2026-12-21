@@ -371,6 +371,7 @@ fun SettingsScreen(app: TrackSeedApplication) {
     var markerWidth by remember { mutableFloatStateOf(settings.markerWidthM) }
     var haptics by remember { mutableStateOf(settings.haptics) }
     var arrow by remember { mutableStateOf(settings.arrow) }
+    var detectCones by remember { mutableStateOf(settings.detectCones) }
     var saveImages by remember { mutableStateOf(settings.saveImages) }
     var images by remember { mutableIntStateOf(app.dataset.count) }
     var clearing by remember { mutableStateOf(false) }
@@ -489,6 +490,10 @@ fun SettingsScreen(app: TrackSeedApplication) {
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
                 HorizontalDivider()
+                SwitchRow("Outline the cones the camera sees", detectCones) {
+                    detectCones = it
+                    settings.detectCones = it
+                }
                 SwitchRow("Keep a picture of each cone, for training", saveImages) {
                     saveImages = it
                     settings.saveImages = it

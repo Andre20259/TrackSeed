@@ -50,6 +50,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.arsceneview)
     implementation(libs.okhttp)
+    implementation(libs.litert)
     testImplementation(libs.junit)
     // Android ships org.json only as stubs for unit tests; this is the real library for TrackJsonTest.
     testImplementation(libs.org.json)

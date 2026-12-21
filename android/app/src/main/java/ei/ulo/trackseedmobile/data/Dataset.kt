@@ -10,6 +10,9 @@ import java.util.zip.ZipOutputStream
 data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     /** The same box after turning the image 90° clockwise; [height] is the image's height before turning. */
     fun turnedRight(height: Int) = Box(height - bottom, left, height - top, right)
+
+    /** Undoes [turnedRight]. */
+    fun turnedLeft(height: Int) = Box(top, height - right, bottom, height - left)
 }
 
 /**

@@ -13,6 +13,7 @@ materialIconsExtended = "1.7.8"
 orgJson = "20240303"
 sceneview = "4.79.0"
 okhttp = "5.5.1"
+litert = "2.5.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -35,6 +36,7 @@ androidx-compose-material-icons-extended = { group = "androidx.compose.material"
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 arsceneview = { group = "io.github.sceneview", name = "arsceneview", version.ref = "sceneview" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 kotlin-gradle-plugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }
 
 [plugins]

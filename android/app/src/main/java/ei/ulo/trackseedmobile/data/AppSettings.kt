@@ -29,6 +29,10 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("saveImages", true)
         set(value) = prefs.edit { putBoolean("saveImages", value) }
 
+    var detectCones: Boolean
+        get() = prefs.getBoolean("detectCones", true)
+        set(value) = prefs.edit { putBoolean("detectCones", value) }
+
     /** Printed width of the markers' black frame, in metres. A wrong value scales the whole track. */
     var markerWidthM: Float
         get() = prefs.getFloat("markerWidthM", MARKER_A3_M)

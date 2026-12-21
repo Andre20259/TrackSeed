@@ -2,6 +2,7 @@ package ei.ulo.trackseedmobile.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -49,21 +50,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.TrackingFailureReason
 import ei.ulo.trackseedmobile.TrackSeedApplication
 import ei.ulo.trackseedmobile.ar.ArTracker
 import ei.ulo.trackseedmobile.ar.ArView
+import ei.ulo.trackseedmobile.ar.ConeDetector
+import ei.ulo.trackseedmobile.ar.Detection
 import ei.ulo.trackseedmobile.ar.Marker
 import ei.ulo.trackseedmobile.ar.nearby
 import ei.ulo.trackseedmobile.data.Cone
@@ -114,6 +123,8 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
 
     var markerB by remember { mutableStateOf(app.settings.markerB(session.trackId)) }
     val tracker = remember(markerB) { ArTracker(app.assets, app.settings.markerWidthM, markerB) }
+    val detector = remember { if (app.settings.detectCones) ConeDetector(app.assets) else null }
+    DisposableEffect(detector) { onDispose { detector?.close() } }
     var started by remember(tracker) { mutableStateOf(false) }
     var targetId by remember { mutableStateOf<Int?>(null) }
     var resultId by remember { mutableStateOf<Int?>(null) } // the cone just placed, while its result is shown
@@ -188,7 +199,10 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                 planeRenderer = false,
                 sessionConfiguration = { s, config -> tracker.configure(s, config) },
                 onSessionFailed = { failure = it.message ?: it.toString() },
-                onSessionUpdated = { s, frame -> tracker.onFrame(s, frame) },
+                onSessionUpdated = { s, frame ->
+                    tracker.onFrame(s, frame)
+                    if (!showMap) detector?.onFrame(frame)
+                },
                 onTrackingFailureChanged = { lost = it },
             ) {
                 val alignment = tracker.alignment
@@ -211,6 +225,8 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                 }
             }
 
+            detector?.let { SeenCones(it.seen) }
+
             val placing = started && !tracker.realigning
             if (placing && result == null && target != null) Aim(Modifier.align(Alignment.Center))
             if (!placing) ScanFrame(Modifier.align(Alignment.Center).size(240.dp))
@@ -229,6 +245,10 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                     noAr?.let { NoticeCard(it) }
                     (failure ?: live.problem)?.let { NoticeCard(it, "OK") { failure = null; app.live.dismissProblem() } }
                     lost?.let { NoticeCard(trackingText(it)) }
+                    detector?.failure?.let { NoticeCard(it) }
+                    detector?.millis?.let {
+                        Pill("${detector.seen.size} cones seen · $it ms", MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface)
+                    }
                     if (placing && result == null && target != null) {
                         Guide(target, tracker.view, showArrow = app.settings.arrow)
                     }
@@ -370,6 +390,23 @@ private fun ColumnScope.AlignSheet(tracker: ArTracker, markerB: Vec2, onMarkerB:
             confirmButton = { TextButton(enabled = value != null, onClick = { editing = false; onMarkerB(value!!) }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Boxes around the cones the model found, with their colour and how sure it is. */
+@Composable
+private fun SeenCones(cones: List<Detection>) {
+    val text = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelMedium.copy(color = Color.White)
+    Canvas(Modifier.fillMaxSize()) {
+        cones.forEach { (color, score, box) ->
+            val at = Offset(box.left, box.top)
+            drawRect(color.color, at, Size(box.right - box.left, box.bottom - box.top), style = Stroke(2.dp.toPx()))
+            val label = text.measure("${color.label} ${(score * 100).roundToInt()}%", style)
+            val above = at - Offset(0f, label.size.height.toFloat())
+            drawRect(Color.Black.copy(alpha = 0.6f), above, label.size.toSize())
+            drawText(label, topLeft = above)
+        }
     }
 }
 
