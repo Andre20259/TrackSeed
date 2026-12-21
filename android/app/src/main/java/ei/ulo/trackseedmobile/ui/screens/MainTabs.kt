@@ -490,7 +490,7 @@ fun SettingsScreen(app: TrackSeedApplication) {
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
                 HorizontalDivider()
-                SwitchRow("Outline the cones the camera sees", detectCones) {
+                SwitchRow("Find and check cones with the camera", detectCones) {
                     detectCones = it
                     settings.detectCones = it
                 }

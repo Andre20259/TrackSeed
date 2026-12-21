@@ -44,7 +44,7 @@ async function save() {
 function downloadCsv() {
   const s = session.value
   if (!s) return
-  const columns = ['id', 'colour', 'x', 'y', 'state', 'foundColour', 'measuredX', 'measuredY', 'offsetCm', 'attempts', 'confirmedAt'] as const
+  const columns = ['id', 'colour', 'x', 'y', 'state', 'foundColour', 'measuredX', 'measuredY', 'offsetCm', 'source', 'attempts', 'confirmedAt'] as const
   const lines = s.cones.map((c) => [...columns.map((k) => c[k] ?? ''), ''].join(','))
   const day = s.startedAt.slice(0, 10)
   downloadFile(`session_${day}_${s.trackName.replace(/[^\p{L}\p{N}]+/gu, '_')}.csv`, 'text/csv', [[...columns, 'tapeErrorCm'].join(','), ...lines].join('\n'))

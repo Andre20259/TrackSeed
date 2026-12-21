@@ -203,6 +203,15 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
         return if (t in 0.1f..15f) Vec2(pose.tx() + forward[0] * t, -(pose.tz() + forward[2] * t)) else null
     }
 
+    /** The camera in this frame, to measure where things in its image stand. Null while that is not known. */
+    fun groundView(frame: Frame): GroundView? {
+        val camera = frame.camera
+        val a = alignment ?: return null
+        if (camera.trackingState != TrackingState.TRACKING) return null
+        val lens = camera.imageIntrinsics
+        return camera.pose.run { GroundView(translation, xAxis, yAxis, zAxis, lens.focalLength, lens.principalPoint, groundHeight, a) }
+    }
+
     private fun picture(frame: Frame, camera: Camera, cone: Vec2, color: ConeColor): Picture? {
         val ground = alignment?.toGround(cone) ?: return null
         val image = frame.cameraImage() ?: return null // the next frame will have one

@@ -94,7 +94,7 @@ class LiveSessionTest {
         val live = phone()
         live.start(scope)
         live.begin(t, "Ana", 25)
-        live.confirm(1, Vec2(0.06f, 1.58f), ConeCheck(ConeColor.Blue))
+        live.confirm(1, Vec2(0.06f, 1.58f), ConeCheck(ConeColor.Blue, "model", 0.9))
         delay(1500)
         assertFalse(live.state.value.connected)
         assertEquals(2, live.state.value.waiting)

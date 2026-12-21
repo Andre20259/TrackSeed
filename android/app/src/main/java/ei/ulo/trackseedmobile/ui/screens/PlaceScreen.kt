@@ -74,7 +74,10 @@ import ei.ulo.trackseedmobile.ar.ArView
 import ei.ulo.trackseedmobile.ar.ConeDetector
 import ei.ulo.trackseedmobile.ar.Detection
 import ei.ulo.trackseedmobile.ar.Marker
+import ei.ulo.trackseedmobile.ar.Spot
+import ei.ulo.trackseedmobile.ar.coneCentre
 import ei.ulo.trackseedmobile.ar.nearby
+import ei.ulo.trackseedmobile.data.ActiveSession
 import ei.ulo.trackseedmobile.data.Cone
 import ei.ulo.trackseedmobile.data.ConeCheck
 import ei.ulo.trackseedmobile.data.ConeColor
@@ -104,9 +107,6 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Farther away than this, a small movement of the hand moves the aim by many centimetres. */
-private const val MAX_AIM_M = 5f
-
 /**
  * Setting out a track: scan both markers, then place the cones one by one. All of it is one screen, because ARCore
  * forgets where the phone is as soon as the camera view is gone.
@@ -129,6 +129,7 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
     var targetId by remember { mutableStateOf<Int?>(null) }
     var resultId by remember { mutableStateOf<Int?>(null) } // the cone just placed, while its result is shown
     val skipped = remember { mutableStateSetOf<Int>() }
+    var useDot by remember { mutableStateOf(false) } // measure with the dot although the model sees the cone
     var showMap by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -172,13 +173,13 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
     BackHandler { if (showMap) showMap = false else if (tracker.realigning) tracker.realign(false) else leaving = true }
 
     val scope = rememberCoroutineScope()
-    fun place(cone: Cone, color: ConeColor, at: Vec2) {
-        val judged = app.live.confirm(cone.id, at, ConeCheck(color)) ?: return
+    fun place(cone: Cone, check: ConeCheck, at: Vec2) {
+        val judged = app.live.confirm(cone.id, at, check) ?: return
         resultId = cone.id
         buzz(judged.state == ConeState.Verified)
-        if (app.settings.saveImages) tracker.takePicture(at, color) { p ->
+        if (app.settings.saveImages) tracker.takePicture(at, check.color) { p ->
             scope.launch(Dispatchers.IO) {
-                app.dataset.add("${session.id.take(8)}_${cone.id}_${System.currentTimeMillis()}", p.jpeg, p.width, p.height, color, p.box)
+                app.dataset.add("${session.id.take(8)}_${cone.id}_${System.currentTimeMillis()}", p.jpeg, p.width, p.height, check.color, p.box)
             }
         }
     }
@@ -201,7 +202,7 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                 onSessionFailed = { failure = it.message ?: it.toString() },
                 onSessionUpdated = { s, frame ->
                     tracker.onFrame(s, frame)
-                    if (!showMap) detector?.onFrame(frame)
+                    if (!showMap) detector?.onFrame(frame, app.live.state.value.session?.cones.orEmpty()) { tracker.groundView(frame) }
                 },
                 onTrackingFailureChanged = { lost = it },
             ) {
@@ -225,10 +226,11 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                 }
             }
 
-            detector?.let { SeenCones(it.seen) }
+            detector?.let { SeenCones(it.seen, it.spots, session.takeIf { started }) }
 
             val placing = started && !tracker.realigning
-            if (placing && result == null && target != null) Aim(Modifier.align(Alignment.Center))
+            val spot = target?.let { detector?.spots?.get(it.id) }?.takeIf { !useDot }
+            if (placing && result == null && target != null && spot == null) Aim(Modifier.align(Alignment.Center))
             if (!placing) ScanFrame(Modifier.align(Alignment.Center).size(240.dp))
 
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
@@ -269,7 +271,7 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                             TextButton(onClick = { tracker.realign(false) }) { Text("Cancel") }
                         }
                         result != null -> ResultSheet(result, session.toleranceCm, onAgain = { resultId = null }, onNext = ::next)
-                        target != null -> TargetSheet(target, tracker.view, onPlaced = { color, at -> place(target, color, at) }, onSkip = {
+                        target != null -> TargetSheet(target, tracker.view, spot, onPlaced = { check, at -> place(target, check, at) }, onSkip = {
                             skipped += target.id
                             next()
                         })
@@ -282,6 +284,9 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             SmallButton("Map · Finish", Modifier.weight(1f)) { showMap = true }
                             if (started) SmallButton("Realign", Modifier.weight(1f)) { tracker.realign(true) }
+                        }
+                        if (started && target != null && result == null && (spot != null || useDot)) {
+                            TextButton(onClick = { useDot = !useDot }) { Text(if (useDot) "Let the camera measure" else "Measure with the dot instead") }
                         }
                         tracker.correctionM?.let {
                             Text("Realigned: the track moved ${cm(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -393,16 +398,30 @@ private fun ColumnScope.AlignSheet(tracker: ArTracker, markerB: Vec2, onMarkerB:
     }
 }
 
-/** Boxes around the cones the model found, with their colour and how sure it is. */
+/** Boxes around the cones the model found: green or red once compared with the plan of [session], else in their colour. */
 @Composable
-private fun SeenCones(cones: List<Detection>) {
+private fun SeenCones(cones: List<Detection>, spots: Map<Int, Spot>, session: ActiveSession?) {
     val text = rememberTextMeasurer()
     val style = MaterialTheme.typography.labelMedium.copy(color = Color.White)
     Canvas(Modifier.fillMaxSize()) {
-        cones.forEach { (color, score, box) ->
+        cones.forEach { (color, score, box, place, coneId) ->
             val at = Offset(box.left, box.top)
-            drawRect(color.color, at, Size(box.right - box.left, box.bottom - box.top), style = Stroke(2.dp.toPx()))
-            val label = text.measure("${color.label} ${(score * 100).roundToInt()}%", style)
+            val plan = session?.cones?.firstOrNull { it.id == coneId }
+            val judged = plan?.let { spots[it.id]?.let { s -> session.judge(it, s.at, s.color) } }
+            val paint = if (judged == null) color.color else if (judged.state.problem) Color.Red else DetectionGreen
+            drawRect(paint, at, Size(box.right - box.left, box.bottom - box.top), style = Stroke(2.dp.toPx()))
+            val label = text.measure(
+                when {
+                    judged != null -> "Cone ${judged.id} · " + when (judged.state) {
+                        ConeState.WrongColour -> "should be ${judged.color.label.lowercase()}"
+                        ConeState.Placed -> "${judged.offsetCm?.roundToInt()} cm off"
+                        else -> "OK, ${judged.offsetCm?.roundToInt()} cm"
+                    }
+                    session != null && place != null && plan == null -> "${color.label} · not in the plan"
+                    else -> "${color.label} ${(score * 100).roundToInt()}%"
+                },
+                style,
+            )
             val above = at - Offset(0f, label.size.height.toFloat())
             drawRect(Color.Black.copy(alpha = 0.6f), above, label.size.toSize())
             drawText(label, topLeft = above)
@@ -431,13 +450,12 @@ private fun Guide(cone: Cone, view: ArView, showArrow: Boolean) {
 }
 
 @Composable
-private fun ColumnScope.TargetSheet(cone: Cone, view: ArView, onPlaced: (ConeColor, Vec2) -> Unit, onSkip: () -> Unit) {
-    var color by remember(cone.id, cone.color) { mutableStateOf(cone.color) }
+private fun ColumnScope.TargetSheet(cone: Cone, view: ArView, spot: Spot?, onPlaced: (ConeCheck, Vec2) -> Unit, onSkip: () -> Unit) {
+    // What the placer picks wins: the model confuses the two orange sizes.
+    var picked by remember(cone.id, cone.color) { mutableStateOf<ConeColor?>(null) }
+    val color = picked ?: spot?.color ?: cone.color
     // The dot marks the near edge of the base, which is visible; the cone's centre is half a base further.
-    val at = view.aim?.let { aim ->
-        val away = view.camera?.let { aim - it } ?: return@let null
-        if (away.length > MAX_AIM_M) null else if (away.length < 0.05f) aim else aim + away * (color.baseM / 2 / away.length)
-    }
+    val at = spot?.at ?: view.aim?.let { aim -> view.camera?.let { coneCentre(it, aim, color) } }
     val off = at?.let { (it - Vec2(cone.x, cone.y)).length }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         ConeDot(cone.color, 40.dp)
@@ -446,6 +464,7 @@ private fun ColumnScope.TargetSheet(cone: Cone, view: ArView, onPlaced: (ConeCol
             Text("Place a ${cone.color.label.lowercase()} cone", style = MaterialTheme.typography.titleLarge)
             Text(
                 when {
+                    spot != null && off != null -> "The camera sees a ${spot.color.label.lowercase()} cone · ${cm(off)} from the plan"
                     !view.tracking -> "Finding the phone's position…"
                     off == null -> "Walk to it, then aim the dot at the near edge of its base"
                     off > 2 -> "Aim the dot at the near edge of the cone's base"
@@ -461,7 +480,7 @@ private fun ColumnScope.TargetSheet(cone: Cone, view: ArView, onPlaced: (ConeCol
         ConeColor.entries.forEach { option ->
             Surface(
                 selected = option == color,
-                onClick = { color = option },
+                onClick = { picked = option },
                 shape = CircleShape,
                 color = Color.Transparent,
                 border = if (option == color) BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,
@@ -471,7 +490,10 @@ private fun ColumnScope.TargetSheet(cone: Cone, view: ArView, onPlaced: (ConeCol
     }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         FilledTonalButton(onClick = onSkip, modifier = Modifier.height(56.dp)) { Text("Skip") }
-        Button(onClick = { onPlaced(color, at!!) }, enabled = at != null, modifier = Modifier.weight(1f).height(56.dp)) {
+        Button(onClick = {
+            val check = if (spot?.color == color) ConeCheck(color, "model", spot.confidence.toDouble()) else ConeCheck(color)
+            onPlaced(check, at!!)
+        }, enabled = at != null, modifier = Modifier.weight(1f).height(56.dp)) {
             Text("Placed", style = MaterialTheme.typography.titleMedium)
         }
     }

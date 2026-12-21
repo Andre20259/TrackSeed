@@ -12,7 +12,9 @@ import androidx.compose.runtime.setValue
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Frame
 import ei.ulo.trackseedmobile.data.Box
+import ei.ulo.trackseedmobile.data.Cone
 import ei.ulo.trackseedmobile.data.ConeColor
+import ei.ulo.trackseedmobile.data.Vec2
 import io.github.sceneview.ar.arcore.cameraImage
 import io.github.sceneview.ar.arcore.toArgbBitmap
 import org.tensorflow.lite.Interpreter
@@ -23,8 +25,11 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
-/** A cone the model sees. [box] is in pixels of the image it was found in, or of the screen in [ConeDetector.seen]. */
-data class Detection(val color: ConeColor, val score: Float, val box: Box)
+/**
+ * A cone the model sees. [box] is in pixels of the image it was found in, or of the screen in [ConeDetector.seen].
+ * [at] is where it stands on the track, when that can be measured, and [coneId] the planned cone it must be.
+ */
+data class Detection(val color: ConeColor, val score: Float, val box: Box, val at: Vec2? = null, val coneId: Int? = null)
 
 private const val INPUT = 640
 private const val ROWS = 1000
@@ -36,14 +41,19 @@ class ConeDetector(private val assets: AssetManager) : AutoCloseable {
     var seen by mutableStateOf<List<Detection>>(emptyList())
         private set
 
+    /** The planned cones where a cone stands still in front of the camera, by id. */
+    var spots by mutableStateOf<Map<Int, Spot>>(emptyMap())
+        private set
+
     /** How long the last image took, from camera image to boxes. */
     var millis by mutableStateOf<Long?>(null)
         private set
     var failure by mutableStateOf<String?>(null)
         private set
 
-    private class Found(val cones: List<Detection>, val millis: Long)
+    private class Found(val cones: List<Detection>, val time: Long, val millis: Long)
 
+    private val spotter = ConeSpotter()
     private val worker = Executors.newSingleThreadExecutor()
     private var model: Interpreter? = null // only used on the worker
     private var lastStart = 0L
@@ -52,27 +62,42 @@ class ConeDetector(private val assets: AssetManager) : AutoCloseable {
     @Volatile private var busy = false
     @Volatile private var found: Found? = null
 
-    /** Shows what was found in an earlier frame and, when the model is free, starts on this one. */
-    fun onFrame(frame: Frame) {
+    /**
+     * Shows what was found in an earlier frame and, when the model is free, starts on this one. [view] is the camera
+     * in this frame, null while the track is not aligned.
+     */
+    fun onFrame(frame: Frame, plan: List<Cone>, view: () -> GroundView?) {
+        if (failure != null) {
+            seen = emptyList()
+            spots = emptyMap()
+            return
+        }
         found?.let {
             found = null
-            seen = it.cones.map { c -> c.copy(box = frame.toView(c.box)) }
+            seen = spotter.add(it.cones, plan, it.time).map { c -> c.copy(box = frame.toView(c.box)) }
+            spots = spotter.steady()
             millis = it.millis
         }
-        if (closed || busy || failure != null || frame.timestamp - lastStart < 200_000_000) return
+        if (closed || busy || frame.timestamp - lastStart < 200_000_000) return
         val image = frame.cameraImage() ?: return // the next frame will have one
-        lastStart = frame.timestamp
+        val time = frame.timestamp
+        val from = view() // now: the phone will have moved when the model is done
+        lastStart = time
         busy = true
         worker.execute {
             try {
                 val start = System.nanoTime()
+                val width = image.width
                 val height = image.height
                 // shortcut: 90° is how phone cameras are mounted and the app is portrait only; read SENSOR_ORIENTATION for others.
                 val upright = image.use { it.toArgbBitmap(90) }
                 if (upright != null) {
-                    val cones = detect(upright).map { it.copy(box = it.box.turnedLeft(height)) }
+                    val cones = detect(upright).map {
+                        val box = it.box.turnedLeft(height)
+                        it.copy(box = box, at = from?.standing(box, width, height, it.color))
+                    }
                     upright.recycle()
-                    found = Found(cones, (System.nanoTime() - start) / 1_000_000)
+                    found = Found(cones, time, (System.nanoTime() - start) / 1_000_000)
                 }
             } catch (e: Throwable) { // also a missing native library: placing cones must go on without the model
                 failure = "Cone detection stopped: ${e.message ?: e}"

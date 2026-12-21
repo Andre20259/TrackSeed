@@ -25,6 +25,8 @@ The offset in the session report is **what the phone measured**. It includes non
 5. In the dashboard open the session, press **CSV**, and fill in the `tapeErrorCm` column.
 6. Report the median and the maximum, and how many cones are above 25 cm. Repeat at least three times: once says little.
 
+The `source` column says who measured each cone: `model` is the camera with the cone model, `manual` the dot. Do one run with each (the app has a button to change) and compare them with the tape.
+
 To see the effect of drift, repeat once without pressing **Realign** and once pressing it several times along the track.
 
 ## Setup time

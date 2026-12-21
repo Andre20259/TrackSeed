@@ -37,9 +37,20 @@ data class ActiveSession(
 ) {
     val done get() = cones.count { it.state != ConeState.Planned }
     val problems get() = cones.filter { it.state.problem }
+
+    /** The planned cone [plan] when a cone of [color] stands at [at]: the same rule as the server's (backend/src/live.ts). */
+    fun judge(plan: Cone, at: Vec2, color: ConeColor): Cone {
+        val offsetCm = round((at - Vec2(plan.x, plan.y)).length * 1000) / 10
+        val wrong = color != plan.color
+        return plan.copy(
+            state = if (wrong) ConeState.WrongColour else if (offsetCm <= toleranceCm) ConeState.Verified else ConeState.Placed,
+            offsetCm = offsetCm,
+            foundColor = color.takeIf { wrong },
+        )
+    }
 }
 
-/** What the check says about the cone that is there. The on-device model will fill in the same three values. */
+/** What the check says about the cone that is there. [source] is "manual" or "model". */
 data class ConeCheck(val color: ConeColor, val source: String = "manual", val confidence: Double? = null)
 
 /**
@@ -124,14 +135,7 @@ class LiveSession(private val dir: File, private val api: Api) {
     fun confirm(coneId: Int, at: Vec2, check: ConeCheck): Cone? = change {
         val session = _state.value.session?.takeIf { !it.ended } ?: return@change null
         val plan = session.cones.firstOrNull { it.id == coneId } ?: return@change null
-        // The same rule as the server's (backend/src/live.ts), so the placer gets an answer without a connection.
-        val offsetCm = round((at - Vec2(plan.x, plan.y)).length * 1000) / 10
-        val wrong = check.color != plan.color
-        val cone = plan.copy(
-            state = if (wrong) ConeState.WrongColour else if (offsetCm <= session.toleranceCm) ConeState.Verified else ConeState.Placed,
-            offsetCm = offsetCm,
-            foundColor = check.color.takeIf { wrong },
-        )
+        val cone = session.judge(plan, at, check.color) // here too, so the placer gets an answer without a connection
         show(session.copy(cones = session.cones.map { if (it.id == coneId) cone else it }))
         enqueue(session.trackId, "cone_confirmed", session.id) {
             put("coneId", coneId).put("colour", check.color.wire).put("x", at.x.toDouble()).put("y", at.y.toDouble())
