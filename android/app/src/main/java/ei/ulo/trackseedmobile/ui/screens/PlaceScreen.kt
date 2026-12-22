@@ -146,6 +146,8 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
     val cones = session.cones
     val target = cones.firstOrNull { it.id == targetId }
     val result = cones.firstOrNull { it.id == resultId }
+    // What the placer picks wins: the model confuses the two orange sizes. Kept here so hiding the panel doesn't lose it.
+    var picked by remember(targetId, resultId, target?.color) { mutableStateOf<ConeColor?>(null) }
 
     /** The nearest cone still to place; skipped ones come back once the others are done. */
     fun next() {
@@ -255,7 +257,7 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                         Guide(target, tracker.view, showArrow = app.settings.arrow)
                     }
                 }
-                CameraSheet {
+                CameraSheet(step = listOf(session.ended, started, tracker.realigning, target == null)) {
                     when {
                         session.ended -> {
                             SheetStatus(Icons.Filled.CheckCircle, "Session ended", "It was ended in the dashboard.")
@@ -271,7 +273,7 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                             TextButton(onClick = { tracker.realign(false) }) { Text("Cancel") }
                         }
                         result != null -> ResultSheet(result, session.toleranceCm, onAgain = { resultId = null }, onNext = ::next)
-                        target != null -> TargetSheet(target, tracker.view, spot, onPlaced = { check, at -> place(target, check, at) }, onSkip = {
+                        target != null -> TargetSheet(target, tracker.view, spot, picked, onPick = { picked = it }, onPlaced = { check, at -> place(target, check, at) }, onSkip = {
                             skipped += target.id
                             next()
                         })
@@ -450,9 +452,7 @@ private fun Guide(cone: Cone, view: ArView, showArrow: Boolean) {
 }
 
 @Composable
-private fun ColumnScope.TargetSheet(cone: Cone, view: ArView, spot: Spot?, onPlaced: (ConeCheck, Vec2) -> Unit, onSkip: () -> Unit) {
-    // What the placer picks wins: the model confuses the two orange sizes.
-    var picked by remember(cone.id, cone.color) { mutableStateOf<ConeColor?>(null) }
+private fun ColumnScope.TargetSheet(cone: Cone, view: ArView, spot: Spot?, picked: ConeColor?, onPick: (ConeColor) -> Unit, onPlaced: (ConeCheck, Vec2) -> Unit, onSkip: () -> Unit) {
     val color = picked ?: spot?.color ?: cone.color
     // The dot marks the near edge of the base, which is visible; the cone's centre is half a base further.
     val at = spot?.at ?: view.aim?.let { aim -> view.camera?.let { coneCentre(it, aim, color) } }
@@ -480,7 +480,7 @@ private fun ColumnScope.TargetSheet(cone: Cone, view: ArView, spot: Spot?, onPla
         ConeColor.entries.forEach { option ->
             Surface(
                 selected = option == color,
-                onClick = { picked = option },
+                onClick = { onPick(option) },
                 shape = CircleShape,
                 color = Color.Transparent,
                 border = if (option == color) BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,

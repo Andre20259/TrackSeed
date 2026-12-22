@@ -216,7 +216,7 @@ fun TracksScreen(repo: TrackRepository, onOpenTrack: (String) -> Unit) {
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { TabHeader("Tracks", if (list == null) "Loading…" else "Team library · ${tracks.size} tracks") }
         list?.offlineReason?.let { reason ->
-            item { NoticeCard("${reason.trimEnd('.')}. Showing the tracks downloaded on this phone.", "Retry", Modifier.padding(horizontal = 16.dp)) { reload++ } }
+            item { NoticeCard("${reason.trimEnd('.')}. Showing the tracks downloaded on this phone.", "Retry", Modifier.padding(horizontal = 16.dp)) { list = null; reload++ } }
         }
         item {
             OutlinedTextField(

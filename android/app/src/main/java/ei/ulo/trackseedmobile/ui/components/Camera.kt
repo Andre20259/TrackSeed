@@ -7,9 +7,17 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -36,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -104,21 +114,38 @@ fun CameraHeader(title: String, subtitle: String, modifier: Modifier = Modifier)
     }
 }
 
+/**
+ * The panel at the bottom of the camera. Swiping it down leaves only its handle; swiping up or tapping the handle brings
+ * it back, and so does a new [step], which asks something else of the placer.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CameraSheet(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun CameraSheet(step: Any, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    var open by remember(step) { mutableStateOf(true) }
+    var dragged by remember { mutableFloatStateOf(0f) }
+    val far = with(LocalDensity.current) { 32.dp.toPx() }
+    val drag = rememberDraggableState {
+        dragged += it
+        if (dragged > far) open = false else if (dragged < -far) open = true
+    }
     Surface(
-        modifier.fillMaxWidth(),
+        modifier.fillMaxWidth().draggable(drag, Orientation.Vertical, onDragStarted = { dragged = 0f }),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(
-            Modifier.navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            BottomSheetDefaults.DragHandle()
-            content()
+        Column(Modifier.navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide the panel" else "Show the panel") { open = !open },
+                contentAlignment = Alignment.Center,
+            ) { BottomSheetDefaults.DragHandle() }
+            AnimatedVisibility(open, enter = expandVertically(), exit = shrinkVertically()) {
+                Column(
+                    Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    content = content,
+                )
+            }
         }
     }
 }
