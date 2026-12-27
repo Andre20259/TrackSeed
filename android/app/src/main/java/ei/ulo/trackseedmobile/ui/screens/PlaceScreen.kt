@@ -91,6 +91,8 @@ import ei.ulo.trackseedmobile.ui.components.CameraHeader
 import ei.ulo.trackseedmobile.ui.components.CameraPermissionGate
 import ei.ulo.trackseedmobile.ui.components.CameraSheet
 import ei.ulo.trackseedmobile.ui.components.ConeDot
+import ei.ulo.trackseedmobile.ui.components.ConeMark
+import ei.ulo.trackseedmobile.ui.components.MarkPaints
 import ei.ulo.trackseedmobile.ui.components.NoticeCard
 import ei.ulo.trackseedmobile.ui.components.Pill
 import ei.ulo.trackseedmobile.ui.components.ScanFrame
@@ -98,6 +100,7 @@ import ei.ulo.trackseedmobile.ui.components.SheetStatus
 import ei.ulo.trackseedmobile.ui.components.TrackMap
 import ei.ulo.trackseedmobile.ui.theme.DetectionGreen
 import io.github.sceneview.ar.ARSceneView
+import io.github.sceneview.ar.rememberARCameraNode
 import io.github.sceneview.math.Position
 import io.github.sceneview.rememberEngine
 import io.github.sceneview.rememberMaterialLoader
@@ -192,15 +195,14 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             val engine = rememberEngine()
             val materials = rememberMaterialLoader(engine)
-            val planned = remember(materials) { ConeColor.entries.associateWith { materials.createColorInstance(it.color.copy(alpha = 0.45f)) } }
-            val solid = remember(materials) { ConeColor.entries.associateWith { materials.createColorInstance(it.color) } }
-            val good = remember(materials) { materials.createColorInstance(DetectionGreen) }
-            val bad = remember(materials) { materials.createColorInstance(Color.Red) }
-            val white = remember(materials) { materials.createColorInstance(Color.White) }
+            val cameraNode = rememberARCameraNode(engine)
+            val paints = remember(materials) { MarkPaints(materials) }
+            val spot = target?.let { detector?.spots?.get(it.id) }?.takeIf { !useDot }
             ARSceneView(
                 modifier = Modifier.fillMaxSize(),
                 engine = engine,
                 materialLoader = materials,
+                cameraNode = cameraNode,
                 planeRenderer = false,
                 sessionConfiguration = { s, config -> tracker.configure(s, config) },
                 onSessionFailed = { failure = it.message ?: it.toString() },
@@ -211,21 +213,17 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                 onTrackingFailureChanged = { lost = it },
             ) {
                 val alignment = tracker.alignment
-                if (started && alignment != null) nearby(cones, tracker.view.camera).forEach { cone ->
+                val camera = tracker.view.camera
+                if (started && alignment != null && camera != null) nearby(cones, camera).forEach { cone ->
                     key(cone.id) {
-                        val g = alignment.toGround(Vec2(cone.x, cone.y))
-                        val current = cone.id == targetId && result == null
-                        val half = cone.color.baseM / 2
-                        Node(position = Position(g.x, tracker.groundHeight, -g.y)) {
-                            if (cone.state == ConeState.Planned || current) {
-                                val paint = (if (current) solid else planned).getValue(cone.color)
-                                ConeNode(half * 0.8f, cone.color.heightM, Position(y = cone.color.heightM / 2), materialInstance = paint)
-                                CylinderNode(half * 1.2f, 0.02f, Position(y = 0.01f), materialInstance = if (current) white else paint)
-                            } else {
-                                // A real cone stands here now: only a disc around its base.
-                                CylinderNode(half * 1.8f, 0.004f, Position(y = 0.002f), materialInstance = if (cone.state.problem) bad else good)
-                            }
-                        }
+                        val place = Vec2(cone.x, cone.y)
+                        val g = alignment.toGround(place)
+                        ConeMark(
+                            cone, Position(g.x, tracker.groundHeight + 0.003f, -g.y), alignment.toGround(camera) - g,
+                            target = cone.id == targetId && result == null,
+                            ghost = spot == null, // the camera sees a cone there: don't draw over it
+                            paints = paints,
+                        ) { cameraNode.worldPosition }
                     }
                 }
             }
@@ -233,7 +231,6 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
             detector?.let { SeenCones(it.seen, it.spots, session.takeIf { started }) }
 
             val placing = started && !tracker.realigning
-            val spot = target?.let { detector?.spots?.get(it.id) }?.takeIf { !useDot }
             if (placing && result == null && target != null && spot == null) Aim(Modifier.align(Alignment.Center))
             if (!placing) ScanFrame(Modifier.align(Alignment.Center).size(240.dp))
 
@@ -441,6 +438,9 @@ private fun ColumnScope.AlignSheet(tracker: ArTracker, markers: Markers, onMarke
     }
 }
 
+/** A cone that was placed well only keeps its mark on the ground, until the camera sees that it is wrong after all. */
+internal fun boxNeeded(plan: Cone, seen: Cone?) = plan.state != ConeState.Verified || seen?.state?.problem == true
+
 /** Boxes around the cones the model found: green or red once compared with the plan of [session], else in their colour. */
 @Composable
 private fun SeenCones(cones: List<Detection>, spots: Map<Int, Spot>, session: ActiveSession?) {
@@ -451,6 +451,7 @@ private fun SeenCones(cones: List<Detection>, spots: Map<Int, Spot>, session: Ac
             val at = Offset(box.left, box.top)
             val plan = session?.cones?.firstOrNull { it.id == coneId }
             val judged = plan?.let { spots[it.id]?.let { s -> session.judge(it, s.at, s.color) } }
+            if (plan != null && !boxNeeded(plan, judged)) return@forEach
             val paint = if (judged == null) color.color else if (judged.state.problem) Color.Red else DetectionGreen
             drawRect(paint, at, Size(box.right - box.left, box.bottom - box.top), style = Stroke(2.dp.toPx()))
             val label = text.measure(
