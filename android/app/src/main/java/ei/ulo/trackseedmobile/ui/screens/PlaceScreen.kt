@@ -74,6 +74,7 @@ import ei.ulo.trackseedmobile.ar.ArView
 import ei.ulo.trackseedmobile.ar.ConeDetector
 import ei.ulo.trackseedmobile.ar.Detection
 import ei.ulo.trackseedmobile.ar.Marker
+import ei.ulo.trackseedmobile.ar.MarkerNote
 import ei.ulo.trackseedmobile.ar.Spot
 import ei.ulo.trackseedmobile.ar.coneCentre
 import ei.ulo.trackseedmobile.ar.nearby
@@ -249,6 +250,19 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                     noAr?.let { NoticeCard(it) }
                     (failure ?: live.problem)?.let { NoticeCard(it, "OK") { failure = null; app.live.dismissProblem() } }
                     lost?.let { NoticeCard(trackingText(it)) }
+                    if (tracker.doubtful && lost == null) NoticeCard("The phone lost its position, so the cones may have shifted. Look at a marker before you place the next one.")
+                    tracker.note?.let { note ->
+                        when (note.result) {
+                            MarkerNote.Result.TooFarOff ->
+                                NoticeCard("Marker ${note.marker} is ${cm(note.meters)} from where it was. If nobody moved it, press Realign and scan it.")
+                            MarkerNote.Result.NotSaved ->
+                                NoticeCard("Marker ${note.marker} can't be saved this long after the last one. Look at a marker the app knows, then at ${note.marker}.")
+                            MarkerNote.Result.Saved, MarkerNote.Result.Corrected -> Pill(
+                                "Marker ${note.marker} · ${if (note.result == MarkerNote.Result.Saved) "saved" else "corrected ${cm(note.meters)}"} · ${tracker.walkedM.roundToInt()} m ago",
+                                MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                     detector?.failure?.let { NoticeCard(it) }
                     detector?.millis?.let {
                         Pill("${detector.seen.size} cones seen · $it ms", MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface)
@@ -269,7 +283,7 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                             markerB = it
                         }, onStart = { started = true })
                         tracker.realigning -> {
-                            ScanStatus("Point the camera at marker A or B", "Corrects the drift that builds up over a long walk", tracker.scanned.values.maxOrNull())
+                            ScanStatus("Point the camera at a marker", "Corrects the drift that builds up over a long walk", tracker.scanned.values.maxOrNull())
                             TextButton(onClick = { tracker.realign(false) }) { Text("Cancel") }
                         }
                         result != null -> ResultSheet(result, session.toleranceCm, onAgain = { resultId = null }, onNext = ::next)
@@ -289,9 +303,6 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                         }
                         if (started && target != null && result == null && (spot != null || useDot)) {
                             TextButton(onClick = { useDot = !useDot }) { Text(if (useDot) "Let the camera measure" else "Measure with the dot instead") }
-                        }
-                        tracker.correctionM?.let {
-                            Text("Realigned: the track moved ${cm(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -369,6 +380,10 @@ private fun ColumnScope.AlignSheet(tracker: ArTracker, markerB: Vec2, onMarkerB:
             )
             if (suspicious) Text(
                 "Every cone would be off. Check where the markers lie, marker B's position and the print size in Settings.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            else Text(
+                "Extra markers (C to H) on the ground? Look at each one now, about 1 m away, until the app says it is saved.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             BigButton(if (suspicious) "Scan again" else "Start placing") { if (suspicious) tracker.reset() else onStart() }

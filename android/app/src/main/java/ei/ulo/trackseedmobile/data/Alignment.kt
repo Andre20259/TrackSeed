@@ -29,6 +29,20 @@ data class Alignment(val heading: Float, val shift: Vec2) {
      */
     fun seenAgain(track: Vec2, ground: Vec2) = copy(shift = ground - rotate(track, heading))
 
+    /**
+     * Corrects drift like [seenAgain], and also a part of the turn it shows since a marker at [from], [walkedM] ago.
+     * shortcut: 1° of turn and 2 cm + 3% of the walk are guesses of ARCore's error; replace them with field measurements.
+     */
+    fun corrected(track: Vec2, ground: Vec2, from: Vec2, walkedM: Float): Alignment {
+        val line = track - from
+        if (line.length < 1f) return seenAgain(track, ground)
+        val turn = turnTo(ground - toGround(from), rotate(line, heading)) * PI.toFloat() / 180f
+        val byTurn = 0.0175f * line.length
+        val byWalk = 0.02f + 0.03f * walkedM
+        val part = byTurn * byTurn / (byTurn * byTurn + byWalk * byWalk)
+        return copy(heading = heading + turn * part).seenAgain(track, ground)
+    }
+
     companion object {
         /** From two markers: A fixes the position, the direction from A to B the heading. */
         fun from(trackA: Vec2, groundA: Vec2, trackB: Vec2, groundB: Vec2): Alignment {

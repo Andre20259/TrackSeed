@@ -1,12 +1,13 @@
 # Alignment markers
 
-Markers A and B align the track plan in the app. Marker A is the origin of the track coordinates, and the line from A to B sets the heading. The app recognises them with [ARCore Augmented Images](https://developers.google.com/ar/develop/augmented-images).
+Markers A and B align the track plan in the app. Marker A is the origin of the track coordinates, and the line from A to B sets the heading. Markers C to H are optional: they correct the drift that builds up while walking, and give ARCore something to follow on smooth ground such as asphalt. The app recognises them with [ARCore Augmented Images](https://developers.google.com/ar/develop/augmented-images).
 
 | File | Use |
 |------|-----|
 | `markers_A3.pdf` | Print this one. Page 1 is A and page 2 is B, each 270 mm wide. |
 | `markers_A4.pdf` | For printers without A3. Each marker is 180 mm wide. |
-| `marker_A.png`, `marker_B.png` | Reference images the app registers with ARCore. |
+| `markers_extra_A3.pdf`, `markers_extra_A4.pdf` | Markers C to H, one per page. Print them at the same size as A and B: the app has one marker size. |
+| `marker_A.png` to `marker_H.png` | Reference images the app registers with ARCore. The app's copies are in `android/app/src/main/assets/markers`. |
 | `make_markers.py` | Regenerates all of the above (`python docs/markers/make_markers.py`). |
 
 Prefer A3: ARCore only detects a marker once it fills at least 25% of the camera view, so a bigger print means you can stand further away.
@@ -17,6 +18,17 @@ Prefer A3: ARCore only detects a marker once it fills at least 25% of the camera
 2. Measure the black frame and the 100 mm bar. The frame must measure 270 mm on A3 or 180 mm on A4. If it doesn't, the printer scaled the page.
 3. Mount each sheet flat on rigid board, and laminate it or put it in a sleeve. Wrinkled or curved sheets track badly.
 4. Lay each marker flat at its surveyed point, with the marker's centre on the point. B goes at the position given for it in the track plan.
+
+## Extra markers (C to H)
+
+1. Lay them flat among the cones before you align, 2 to 4 m apart, where the camera passes. Their position doesn't have to be measured. Tape the corners down: a marker that moves would move the track.
+2. Scan A and B as usual.
+3. Right after that, look at each extra marker from about 1 m, until the app says it is saved. It can't be saved after 10 m of walking without seeing a marker, or after the phone lost its position. On a long track, save them one after the other.
+4. From then on, any marker in the picture corrects the track by itself. The app shows which one was last, how far the track had shifted, and how far you have walked since.
+
+If a marker seems to have moved more than 1 m, the app doesn't use it. If it was drift, press **Realign** and scan it.
+
+An extra marker is only as accurate as the track was when it was saved, so it stops drift from building up but doesn't improve the alignment itself. The app forgets the extra markers when you leave the camera.
 
 ## Width to register in the app
 
@@ -31,7 +43,7 @@ If you print at another size, use the measured width of the black frame.
 
 ## Image quality score
 
-Google's `arcoreimg` tool scores how well ARCore can detect an image, from 0 to 100, and Google recommends at least 75. Both markers score **100**. A plain checkerboard, as a control, scores 0.
+Google's `arcoreimg` tool scores how well ARCore can detect an image, from 0 to 100, and Google recommends at least 75. Markers A and B score **100**; C to H are made the same way but were not scored. A plain checkerboard, as a control, scores 0.
 
 To score a new or regenerated marker, get `arcoreimg` from the [ARCore Android SDK](https://github.com/google-ar/arcore-android-sdk/tree/main/tools/arcoreimg) and run:
 

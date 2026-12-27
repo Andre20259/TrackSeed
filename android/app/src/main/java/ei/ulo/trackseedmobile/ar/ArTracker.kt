@@ -26,11 +26,9 @@ import io.github.sceneview.ar.arcore.cameraImage
 import io.github.sceneview.ar.arcore.toArgbBitmap
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
-
-enum class Marker { A, B }
-
-/** A marker as ARCore sees it: its place on the ground and the height of the ground there. */
-private data class Seen(val at: Vec2, val height: Float)
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** What the camera sees now, in the track's frame (metres). Null parts are not known at the moment. */
 data class ArView(
@@ -46,11 +44,12 @@ class Picture(val jpeg: ByteArray, val width: Int, val height: Int, val box: Box
 /**
  * Follows the phone in the real world and knows where the track lies in it.
  *
- * Markers A and B give the position and heading of the track ([Alignment]). An ARCore anchor is kept at each, because
- * ARCore keeps improving its map: anchors move along with it, plain coordinates do not.
+ * Markers A and B give the position and heading of the track ([Alignment]); after that every marker in the picture
+ * corrects it ([MarkerMap]). An ARCore anchor is kept at the last marker seen, because ARCore keeps improving its map:
+ * anchors move along with it, plain coordinates do not.
  */
 class ArTracker(private val assets: AssetManager, private val markerWidthM: Float, private val markerB: Vec2) {
-    /** How much of each marker's position was measured, from 0 to 1. At 1 the marker is fixed. */
+    /** While aligning: how much of each marker's position was measured, from 0 to 1. At 1 the marker is fixed. */
     val scanned = mutableStateMapOf<Marker, Float>()
     var alignment by mutableStateOf<Alignment?>(null)
         private set
@@ -63,16 +62,29 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
     var view by mutableStateOf(ArView())
         private set
 
-    /** True while looking for one marker to correct the drift. */
+    /** True while the placer looks for a marker to correct the drift with, however large it is. */
     var realigning by mutableStateOf(false)
         private set
 
-    /** How far the last realignment moved the track, in metres. */
-    var correctionM by mutableStateOf<Float?>(null)
+    /** The last thing a marker told us, once the track is aligned. */
+    var note by mutableStateOf<MarkerNote?>(null)
         private set
 
-    private val samples = mutableMapOf<Marker, MutableList<Seen>>()
-    private val anchors = mutableMapOf<Marker, Anchor>()
+    /** Distance walked since a marker last confirmed the position, in metres. */
+    var walkedM by mutableStateOf(0f)
+        private set
+
+    /** ARCore lost its position after the last marker, so the track may have moved. */
+    var doubtful by mutableStateOf(false)
+        private set
+
+    private class Look(val time: Long, val seen: Seen)
+
+    private val looks = mutableMapOf<Marker, List<Look>>()
+    private val first = mutableMapOf<Marker, Anchor>() // A and B, until both are scanned
+    private var markers = MarkerMap(markerB)
+    private var anchor: Anchor? = null // at the last marker, turned like the track
+    private var lastStep: Vec2? = null
     private var lastView = 0L
     private var pendingPicture: Pair<Pair<Vec2, ConeColor>, (Picture) -> Unit>? = null
 
@@ -93,18 +105,23 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
     /** Starts over: both markers have to be scanned again. */
     fun reset() {
         scanned.clear()
-        samples.clear()
-        anchors.values.forEach { it.detach() }
-        anchors.clear()
+        looks.clear()
+        first.values.forEach { it.detach() }
+        first.clear()
+        anchor?.detach()
+        anchor = null
+        markers = MarkerMap(markerB)
         alignment = null
         mismatchM = null
+        note = null
+        walkedM = 0f
+        doubtful = false
     }
 
     fun realign(on: Boolean) {
         realigning = on
         scanned.clear()
-        samples.clear()
-        if (on) correctionM = null
+        looks.clear()
     }
 
     /** Takes a picture with the next frame, with a box around the cone that stands at [cone] on the track. */
@@ -116,10 +133,12 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
         val camera = frame.camera
         if (camera.trackingState != TrackingState.TRACKING) {
             if (view.tracking) view = ArView()
+            if (alignment != null) doubtful = true
+            lastStep = null
             return
         }
-        followAnchors()
-        if (alignment == null || realigning) scanMarkers(session, frame)
+        followAnchor()
+        scanMarkers(session, frame)
         pendingPicture?.let { (cone, use) ->
             picture(frame, camera, cone.first, cone.second)?.let(use)
         }
@@ -128,6 +147,8 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
         lastView = frame.timestamp
         val pose = camera.displayOrientedPose
         val forward = pose.zAxis.let { Vec2(-it[0], it[2]) }
+        lastStep?.let { walkedM += (pose.ground() - it).length }
+        lastStep = pose.ground()
         val aim = aim(frame, pose)
         val a = alignment
         view = if (a == null) ArView(tracking = true) else {
@@ -143,46 +164,62 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
             val marker = Marker.entries.firstOrNull { it.name == image.name } ?: continue
             // Only while the marker is in the picture: LAST_KNOWN_POSE would repeat one old measurement.
             if (image.trackingMethod != AugmentedImage.TrackingMethod.FULL_TRACKING) continue
-            if (marker in anchors && !realigning) continue
-            val list = samples.getOrPut(marker) { mutableListOf() }
-            list += Seen(image.centerPose.ground(), image.centerPose.ty())
-            scanned[marker] = list.size / SAMPLES.toFloat()
-            if (list.size < SAMPLES) continue
-            // The median is not thrown off by a few bad frames, as the mean would be.
-            val seen = Seen(
-                Vec2(list.map { it.at.x }.sorted()[SAMPLES / 2], list.map { it.at.y }.sorted()[SAMPLES / 2]),
-                list.map { it.height }.sorted()[SAMPLES / 2],
-            )
-            groundHeight = seen.height
-            if (realigning) {
-                val old = alignment ?: return
-                val new = old.seenAgain(onTrack(marker), seen.at)
-                correctionM = (new.shift - old.shift).length
-                // Both anchors go where the corrected track puts them, so the heading stays as it was.
-                Marker.entries.forEach { anchor(session, it, new.toGround(onTrack(it))) }
-                alignment = new
-                realign(false)
-                return
+            val aligned = alignment
+            // A and B come first: without them there is no track to remember the others on.
+            if (aligned == null && (marker in first || markers.place(marker) == null)) continue
+            if ((image.centerPose.ground() - frame.camera.pose.ground()).length > MAX_LOOK_M) continue
+            val list = (looks[marker].orEmpty().filter { frame.timestamp - it.time < 1_000_000_000 } + Look(frame.timestamp, Seen(image.centerPose.ground(), image.centerPose.ty()))).takeLast(LOOKS)
+            looks[marker] = list
+            val seen = if (list.size < LOOKS) null else steady(list.map { it.seen })
+            if (aligned == null || realigning) scanned[marker] = if (seen != null) 1f else (list.size / LOOKS.toFloat()).coerceAtMost(0.95f)
+            if (seen == null) continue
+            looks.remove(marker)
+            if (aligned != null) {
+                correct(session, marker, seen, aligned)
+                continue
             }
-            anchor(session, marker, seen.at)
+            groundHeight = seen.height
+            first[marker] = session.createAnchor(Pose.makeTranslation(seen.at.x, seen.height, -seen.at.y))
+            val a = first[Marker.A]?.pose?.ground() ?: continue
+            val b = first[Marker.B]?.pose?.ground() ?: continue
+            mismatchM = (b - a).length - markerB.length
+            markers.startAt(marker)
+            hold(session, Alignment.from(Vec2(0f, 0f), a, markerB, b))
+            first.values.forEach { it.detach() }
+            first.clear()
         }
-        val a = anchors[Marker.A]?.pose?.ground() ?: return
-        val b = anchors[Marker.B]?.pose?.ground() ?: return
-        mismatchM = (b - a).length - markerB.length
-        followAnchors()
     }
 
-    private fun anchor(session: Session, marker: Marker, at: Vec2) {
-        anchors.put(marker, session.createAnchor(Pose.makeTranslation(at.x, groundHeight, -at.y)))?.detach()
+    private fun correct(session: Session, marker: Marker, seen: Seen, old: Alignment) {
+        val before = markers.last
+        val (new, result) = markers.look(marker, seen.at, old, walkedM, doubtful, force = realigning)
+        // The same marker stays in the picture for many looks: keep showing how far it moved the track.
+        val same = note?.marker == marker && note?.used == true && new == old && walkedM < 1f
+        if (!same || realigning || doubtful) note = result
+        if (new == null) return
+        groundHeight = seen.height
+        if (new != old || marker != before) hold(session, new)
+        walkedM = 0f
+        doubtful = false
+        if (realigning && result.result == MarkerNote.Result.Corrected) realign(false)
     }
 
-    private fun followAnchors() {
-        val a = anchors[Marker.A]?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose?.ground() ?: return
-        val b = anchors[Marker.B]?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose?.ground() ?: return
-        val new = Alignment.from(Vec2(0f, 0f), a, markerB, b)
-        val old = alignment
+    /** Fixes the track to the ground at the last marker. */
+    private fun hold(session: Session, new: Alignment) {
+        val at = new.toGround(markers.place(markers.last)!!)
+        anchor?.detach()
+        anchor = session.createAnchor(turnedPose(at, groundHeight, new.heading))
+        alignment = new
+        walkedM = 0f
+        doubtful = false
+    }
+
+    private fun followAnchor() {
+        val old = alignment ?: return
+        val pose = anchor?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose ?: return
+        val new = Alignment(pose.heading(), Vec2(0f, 0f)).seenAgain(markers.place(markers.last)!!, pose.ground())
         // Ignore differences nobody can see, so the cones are not drawn again for them.
-        if (old == null || (new.shift - old.shift).length > 0.005f || abs(new.heading - old.heading) > 0.0002f) alignment = new
+        if ((new.shift - old.shift).length > 0.005f || abs(sin(new.heading - old.heading)) > 0.0002f) alignment = new
     }
 
     /** Where the middle of the screen meets the ground: on a surface ARCore found, or else at the last known height. */
@@ -195,7 +232,7 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
         }
         if (hit != null) {
             // Follows ground that rises or falls slowly, so cones ahead stay on it.
-            if (alignment != null) groundHeight += (hit.hitPose.ty() - groundHeight) * 0.2f
+            if (alignment != null) groundHeight += (hit.hitPose.ty() - groundHeight) * 0.03f // slowly, or the cones slide
             return hit.hitPose.ground()
         }
         if (forward[1] > -0.05f) return null // looking at the horizon or up
@@ -240,12 +277,20 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
     }
 
     private companion object {
-        const val SAMPLES = 15 // about half a second of looking at the marker
+        const val LOOKS = 15 // about half a second of looking at the marker
+        const val MAX_LOOK_M = 3f
     }
 }
 
 /** A pose seen from above, see [Alignment]. */
 private fun Pose.ground() = Vec2(tx(), -tz())
+
+/** A pose on the ground at [at], turned like a track with this [heading]. */
+internal fun turnedPose(at: Vec2, height: Float, heading: Float) =
+    Pose(floatArrayOf(at.x, height, -at.y), floatArrayOf(0f, sin(heading / 2), 0f, cos(heading / 2)))
+
+/** The heading given to [turnedPose]. */
+internal fun Pose.heading() = xAxis.let { atan2(-it[2], it[0]) }
 
 /** Only the cones near the placer are drawn. */
 fun nearby(cones: List<Cone>, camera: Vec2?, radiusM: Float = 25f) =

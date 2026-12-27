@@ -27,7 +27,9 @@ The offset in the session report is **what the phone measured**. It includes non
 
 The `source` column says who measured each cone: `model` is the camera with the cone model, `manual` the dot. Do one run with each (the app has a button to change) and compare them with the tape.
 
-To see the effect of drift, repeat once without pressing **Realign** and once pressing it several times along the track.
+To see the effect of the ground and of the extra markers (C to H, see `docs/markers`), do the same track on smooth asphalt with and without them. Note the "corrected … cm" the app shows at each marker: that is the drift since the last one.
+
+To see the effect of drift, repeat once without pressing **Realign** and once pressing it several times along the track. The app also corrects by itself when a marker is in the picture, so keep the markers out of view in the first run.
 
 ## Setup time
 
