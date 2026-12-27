@@ -84,6 +84,7 @@ import ei.ulo.trackseedmobile.data.ConeCheck
 import ei.ulo.trackseedmobile.data.ConeColor
 import ei.ulo.trackseedmobile.data.ConeState
 import ei.ulo.trackseedmobile.data.LiveSession
+import ei.ulo.trackseedmobile.data.Markers
 import ei.ulo.trackseedmobile.data.Vec2
 import ei.ulo.trackseedmobile.data.turnTo
 import ei.ulo.trackseedmobile.ui.components.CameraHeader
@@ -122,8 +123,8 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
         return
     }
 
-    var markerB by remember { mutableStateOf(app.settings.markerB(session.trackId)) }
-    val tracker = remember(markerB) { ArTracker(app.assets, app.settings.markerWidthM, markerB) }
+    var markers by remember(session.markers) { mutableStateOf(app.settings.markers(session.trackId, session.markers)) }
+    val tracker = remember(markers) { ArTracker(app.assets, app.settings.markerWidthM, markers) }
     val detector = remember { if (app.settings.detectCones) ConeDetector(app.assets) else null }
     DisposableEffect(detector) { onDispose { detector?.close() } }
     var started by remember(tracker) { mutableStateOf(false) }
@@ -277,10 +278,10 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                             SheetStatus(Icons.Filled.CheckCircle, "Session ended", "It was ended in the dashboard.")
                             BigButton("Continue") { showMap = true }
                         }
-                        !started -> AlignSheet(tracker, markerB, onMarkerB = {
-                            app.settings.setMarkerB(session.trackId, it)
+                        !started -> AlignSheet(tracker, markers, onMarkerB = {
+                            app.settings.setMarkerB(session.trackId, session.markers, it)
                             tracker.reset()
-                            markerB = it
+                            markers = markers.copy(b = it)
                         }, onStart = { started = true })
                         tracker.realigning -> {
                             ScanStatus("Point the camera at a marker", "Corrects the drift that builds up over a long walk", tracker.scanned.values.maxOrNull())
@@ -358,25 +359,49 @@ private fun ColumnScope.ScanStatus(title: String, subtitle: String, progress: Fl
     LinearProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth())
 }
 
+/** What to scan, in any order, with a tile per marker that fills up while the marker is measured. */
 @Composable
-private fun ColumnScope.AlignSheet(tracker: ArTracker, markerB: Vec2, onMarkerB: (Vec2) -> Unit, onStart: () -> Unit) {
+internal fun ColumnScope.ScanMarkers(scanned: Map<Marker, Float>) {
+    SheetStatus(Icons.Outlined.CenterFocusStrong, "Scan markers A and B")
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOf(Marker.A, Marker.B).forEach { marker ->
+            val progress = scanned[marker] ?: 0f
+            val isDone = progress == 1f
+            Surface(
+                Modifier.weight(1f),
+                shape = MaterialTheme.shapes.large,
+                color = if (isDone) c.primaryContainer else c.surfaceContainerHighest,
+                contentColor = if (isDone) c.onPrimaryContainer else c.onSurface,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Marker $marker", style = MaterialTheme.typography.titleMedium)
+                            Text(if (isDone) "Scanned" else if (progress > 0f) "Hold still…" else "To scan", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (isDone) Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                    }
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.AlignSheet(tracker: ArTracker, markers: Markers, onMarkerB: (Vec2) -> Unit, onStart: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
     val mismatch = tracker.mismatchM
-    val where = String.format(Locale.US, "x %.2f m, y %.2f m", markerB.x, markerB.y)
-    when {
-        tracker.scanned[Marker.A] != 1f && tracker.scanned[Marker.B] != 1f ->
-            ScanStatus("Step 1 of 2 · Find a marker", "Marker A lies at the track's origin (0, 0), marker B at $where", tracker.scanned.values.maxOrNull())
-        mismatch == null -> {
-            val left = if (tracker.scanned[Marker.A] == 1f) Marker.B else Marker.A
-            ScanStatus("Step 2 of 2 · Walk to marker $left", "${cm(markerB.length)} away. Keep the camera on the ground while you walk", tracker.scanned[left])
-        }
+    when (mismatch) {
+        null -> ScanMarkers(tracker.scanned)
         else -> {
             // More than measuring noise: a marker is in the wrong place, or the print size in Settings is wrong.
-            val suspicious = abs(mismatch) > max(0.15f, markerB.length * 0.03f)
+            val suspicious = abs(mismatch) > max(0.15f, markers.apart * 0.03f)
             SheetStatus(
                 if (suspicious) Icons.Filled.Error else Icons.Filled.CheckCircle,
                 if (suspicious) "The markers don't match the plan" else "Track aligned",
-                "Markers measured ${cm(markerB.length + mismatch)} apart, planned ${cm(markerB.length)}",
+                "Markers measured ${cm(markers.apart + mismatch)} apart, planned ${cm(markers.apart)}",
             )
             if (suspicious) Text(
                 "Every cone would be off. Check where the markers lie, marker B's position and the print size in Settings.",
@@ -390,11 +415,12 @@ private fun ColumnScope.AlignSheet(tracker: ArTracker, markerB: Vec2, onMarkerB:
             TextButton(onClick = { if (suspicious) onStart() else tracker.reset() }) { Text(if (suspicious) "Start anyway" else "Scan again") }
         }
     }
-    if (mismatch == null || tracker.alignment == null) TextButton(onClick = { editing = true }) { Text("Change marker B's position") }
+    if (mismatch == null || tracker.alignment == null) TextButton(onClick = { editing = true }) { Text(String.format(Locale.US, "Marker B: %.2f m from A · Change", markers.apart)) }
 
     if (editing) {
-        var x by remember { mutableStateOf(markerB.x.toString()) }
-        var y by remember { mutableStateOf(markerB.y.toString()) }
+        val fromA = markers.b - markers.a
+        var x by remember { mutableStateOf(fromA.x.toString()) }
+        var y by remember { mutableStateOf(fromA.y.toString()) }
         fun number(s: String) = s.replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() && abs(it) < 10_000 }
         // Closer together, the few centimetres of error in each marker would turn the whole track.
         val value = number(x)?.let { vx -> number(y)?.let { vy -> Vec2(vx, vy) } }?.takeIf { it.length >= 2 }
@@ -403,13 +429,13 @@ private fun ColumnScope.AlignSheet(tracker: ArTracker, markerB: Vec2, onMarkerB:
             title = { Text("Where is marker B?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Metres from marker A, in the track's own axes. The farther apart the markers, the more accurate far cones are: 3 m suits a small track, a long one needs more.")
+                    Text("Metres from marker A, in the track's own axes. The farther apart the markers, the more accurate far cones are: 3 m suits a small track, a long one needs more. This changes it on this phone only; the dashboard moves both markers for everyone.")
                     val keyboard = KeyboardOptions(keyboardType = KeyboardType.Text) // the number keyboard may lack the minus sign
                     OutlinedTextField(x, { x = it }, label = { Text("x (to the right on the map)") }, singleLine = true, isError = number(x) == null, keyboardOptions = keyboard)
                     OutlinedTextField(y, { y = it }, label = { Text("y (up on the map)") }, singleLine = true, isError = number(y) == null, keyboardOptions = keyboard)
                 }
             },
-            confirmButton = { TextButton(enabled = value != null, onClick = { editing = false; onMarkerB(value!!) }) { Text("Save") } },
+            confirmButton = { TextButton(enabled = value != null, onClick = { editing = false; onMarkerB(markers.a + value!!) }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
         )
     }

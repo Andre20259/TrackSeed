@@ -5,6 +5,7 @@ import ei.ulo.trackseedmobile.data.ConeCheck
 import ei.ulo.trackseedmobile.data.ConeColor
 import ei.ulo.trackseedmobile.data.ConeState
 import ei.ulo.trackseedmobile.data.LiveSession
+import ei.ulo.trackseedmobile.data.Markers
 import ei.ulo.trackseedmobile.data.SessionJson
 import ei.ulo.trackseedmobile.data.TrackJson
 import ei.ulo.trackseedmobile.data.Vec2
@@ -16,6 +17,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -131,10 +136,14 @@ class LiveSessionTest {
         assumeTrue("needs TRACKSEED_TEST_SERVER", server != null)
         address = server!!
         val t = uploaded()
+        // Moved after this phone got the track: it takes the new places, because no cone is down yet.
+        val moved = """{"markers":{"a":{"x":1,"y":0},"b":{"x":9,"y":0}}}""".toRequestBody("application/json".toMediaType())
+        OkHttpClient().newCall(Request.Builder().url("$server/api/tracks/${t.summary.id}").patch(moved).build()).execute().use { assertTrue(it.isSuccessful) }
         val live = phone()
         live.start(scope)
         live.begin(t, "Ana", 25)
         val id = live.until { it.connected && it.waiting == 0 }.session!!.id
+        assertEquals(Markers(Vec2(1f, 0f), Vec2(9f, 0f)), live.state.value.session!!.markers)
         http("POST", "/api/sessions/$id/finish", "{}")
         live.until { it.session!!.ended }
         assertNull(live.confirm(1, Vec2(0f, 1.5f), ConeCheck(ConeColor.Blue)))

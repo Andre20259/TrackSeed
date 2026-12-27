@@ -213,6 +213,35 @@ test('a track can be renamed', async () => {
   assert.equal((await rename('x', 'nope')).statusCode, 404)
 })
 
+test('markers: default places, moved from the dashboard, but not during a session', async () => {
+  for (const [name, make] of stores) {
+    const { app, id, get, connect } = await setup(await make())
+    const move = (markers: unknown) => app.inject({ method: 'PATCH', url: `/api/tracks/${id}`, payload: { markers } })
+    const markers = async () => (await get<Track>(`/api/tracks/${id}`)).markers
+    const far = { a: { x: 1, y: 2 }, b: { x: 11, y: 2 } }
+
+    assert.deepEqual(await markers(), { a: { x: 0, y: 0 }, b: { x: 3, y: 0 } }, name)
+    assert.equal((await move(far)).statusCode, 200)
+    assert.deepEqual(await markers(), far)
+    assert.equal((await move({ a: far.a, b: { x: 2, y: 2 } })).statusCode, 400) // too close together
+    assert.equal((await move({ a: far.a })).statusCode, 400)
+    assert.equal((await app.inject({ method: 'PATCH', url: `/api/tracks/${id}`, payload: {} })).statusCode, 400)
+    await app.inject({ method: 'PATCH', url: `/api/tracks/${id}`, payload: { name: 'Renamed' } })
+    assert.deepEqual(await markers(), far)
+
+    const phone = await connect()
+    await phone.send(start())
+    assert.equal((await move({ a: far.a, b: { x: 20, y: 2 } })).statusCode, 409)
+    await phone.send(finish())
+    phone.socket.close()
+
+    const upload = await app.inject({ method: 'POST', url: '/api/tracks', payload: { ...plan, markers: far } })
+    assert.deepEqual((await get<Track>(`/api/tracks/${upload.json<TrackSummary>().id}`)).markers, far)
+    assert.equal('markers' in (await get<TrackSummary[]>('/api/tracks'))[0]!, false)
+    assert.equal((await app.inject({ method: 'POST', url: '/api/tracks', payload: { ...plan, markers: { a: far.a, b: far.a } } })).statusCode, 400)
+  }
+})
+
 test('track length: a straight, a loop in any cone order, and no length for a skidpad', () => {
   const line = [40, 0, 20, 75].flatMap((x) => [{ x, y: 1.5, colour: 'blue' as const }, { x, y: -1.5, colour: 'yellow' as const }])
   assert.equal(trackLength({ type: 'acceleration', cones: line }), 75)

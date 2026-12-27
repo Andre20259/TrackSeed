@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import type { ConeColour, TrackPlan } from '@shared/messages'
+import { markerDistance, MIN_MARKER_DISTANCE_M, type ConeColour, type Markers, type TrackPlan } from '@shared/messages'
 import TwinMap from '@/components/TwinMap.vue'
 import { useTwinStore } from '@/stores/twin'
 import {
@@ -81,12 +81,29 @@ async function endSession() {
 function downloadJson() {
   const t = twin.track
   if (!t) return
-  const plan: TrackPlan = { name: t.name, type: t.type, cones: t.cones.map(({ x, y, colour }) => ({ x, y, colour })) }
+  const plan: TrackPlan = { name: t.name, type: t.type, cones: t.cones.map(({ x, y, colour }) => ({ x, y, colour })), markers: t.markers }
   downloadFile(`${t.name.replace(/[^\p{L}\p{N}]+/gu, '_')}.json`, 'application/json', JSON.stringify(plan, null, 2))
 }
 
 function onAdd(x: number, y: number) {
   twin.addCone(x, y, newColour.value)
+}
+
+const canMoveMarkers = computed(() => editing.value && !twin.live)
+const markersApart = computed(() => (twin.track ? markerDistance(twin.track.markers) : 0))
+const markersTooClose = computed(() => markersApart.value < MIN_MARKER_DISTANCE_M)
+/** Where 2 cm of error in marker B would put the farthest cone, in cm: it grows with the distance from A. */
+const farError = computed(() => {
+  const t = twin.track
+  if (!t || !markersApart.value) return 0
+  return (2 * Math.max(0, ...t.cones.map((c) => Math.hypot(c.x - t.markers.a.x, c.y - t.markers.a.y)))) / markersApart.value
+})
+function commitMarker(key: keyof Markers, axis: 'x' | 'y', field: HTMLInputElement) {
+  const m = twin.track?.markers[key]
+  const v = Number(field.value)
+  if (!m) return
+  if (field.value === '' || !Number.isFinite(v) || Math.abs(v) > 5000) field.value = String(m[axis])
+  else twin.moveMarker(key, axis === 'x' ? v : m.x, axis === 'y' ? v : m.y)
 }
 
 function commitPosition(axis: 'x' | 'y', value: string) {
@@ -133,7 +150,7 @@ function commitPosition(axis: 'x' | 'y', value: string) {
           {{ twin.changes }} unsaved {{ twin.changes === 1 ? 'change' : 'changes' }}
         </span>
         <v-btn variant="text" prepend-icon="mdi-undo" text="Revert" :disabled="twin.saving" @click="twin.revert" />
-        <v-btn color="primary" prepend-icon="mdi-content-save-outline" text="Save" :loading="twin.saving" @click="twin.save" />
+        <v-btn color="primary" prepend-icon="mdi-content-save-outline" text="Save" :loading="twin.saving" :disabled="markersTooClose" @click="twin.save" />
       </v-sheet>
 
       <v-row class="twin-body">
@@ -161,12 +178,15 @@ function commitPosition(axis: 'x' | 'y', value: string) {
             <div class="map-area">
               <TwinMap
                 :cones="twin.track.cones"
+                :markers="twin.track.markers"
+                :markers-editable="canMoveMarkers"
                 :selected-id="twin.selectedId"
                 :editable="editing"
                 :adding="adding"
                 height="100%"
                 @select="twin.selectedId = $event"
                 @move="twin.moveCone"
+                @move-marker="twin.moveMarker"
                 @add="onAdd"
               />
             </div>
@@ -182,12 +202,16 @@ function commitPosition(axis: 'x' | 'y', value: string) {
                 </svg>
                 {{ l.label }}
               </span>
+              <span class="d-flex align-center ga-1">
+                <v-icon icon="mdi-alpha-a-box" size="16" />
+                Alignment markers
+              </span>
             </v-card-text>
           </v-card>
         </v-col>
 
         <v-col cols="12" lg="4" class="side-col d-flex flex-column ga-4">
-          <v-card title="Progress">
+          <v-card v-if="twin.live" title="Progress">
             <v-card-text>
               <div class="d-flex align-baseline ga-2 mb-2">
                 <span class="stat-value">{{ progress }}%</span>
@@ -207,7 +231,7 @@ function commitPosition(axis: 'x' | 'y', value: string) {
             </v-card-text>
           </v-card>
 
-          <v-card title="Alerts">
+          <v-card v-if="twin.live" title="Alerts">
             <v-list v-if="twin.alerts.length" density="compact">
               <v-list-item
                 v-for="c in twin.alerts"
@@ -285,6 +309,44 @@ function commitPosition(axis: 'x' | 'y', value: string) {
           </v-card>
           <v-card v-else class="empty-hint">
             <v-card-text class="text-medium-emphasis">Select a cone on the map to see its details.</v-card-text>
+          </v-card>
+
+          <v-card title="Alignment markers">
+            <v-card-text>
+              <p class="text-body-medium mb-3">
+                Lay marker B <strong>{{ markersApart.toFixed(2) }} m</strong> from marker A, measured with a tape.
+              </p>
+              <v-row v-for="key in ['a', 'b'] as const" :key="key" density="compact">
+                <v-col v-for="axis in ['x', 'y'] as const" :key="axis" cols="6">
+                  <v-text-field
+                    :model-value="twin.track.markers[key][axis]"
+                    :label="`${key.toUpperCase()}: ${axis} (m)`"
+                    type="number"
+                    step="0.5"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="mb-2"
+                    :disabled="!canMoveMarkers"
+                    @change="commitMarker(key, axis, $event.target as HTMLInputElement)"
+                  />
+                </v-col>
+              </v-row>
+              <v-alert v-if="markersTooClose" type="error" variant="tonal" density="compact" class="my-2">
+                The markers must be at least {{ MIN_MARKER_DISTANCE_M }} m apart.
+              </v-alert>
+              <v-alert v-else-if="farError > 15" type="warning" variant="tonal" density="compact" class="my-2">
+                Too close for this track: 2 cm of error in marker B moves the farthest cone by about {{ Math.round(farError) }} cm.
+                Put the markers farther apart.
+              </v-alert>
+              <p class="text-body-small text-medium-emphasis mt-2">
+                {{ twin.live
+                  ? 'The markers already lie on the ground, so they stay fixed until the session ends.'
+                  : editing
+                    ? 'Drag A and B on the map (in steps of 0.5 m) or type their place. The phone gets it when it opens the track.'
+                    : 'Turn on "Edit track" to move them.' }}
+              </p>
+            </v-card-text>
           </v-card>
         </v-col>
       </v-row>

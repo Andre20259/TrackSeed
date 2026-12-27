@@ -1,6 +1,7 @@
 package ei.ulo.trackseedmobile.ar
 
 import ei.ulo.trackseedmobile.data.Alignment
+import ei.ulo.trackseedmobile.data.Markers
 import ei.ulo.trackseedmobile.data.Vec2
 
 /** A and B align the track and lie at known points. The others lie anywhere: the app remembers where it first saw them. */
@@ -25,8 +26,8 @@ data class MarkerNote(val marker: Marker, val result: Result, val meters: Float 
 }
 
 /** Where the markers lie on the track, and what seeing one says about the drift. */
-class MarkerMap(markerB: Vec2) {
-    private val places = mutableMapOf(Marker.A to Vec2(0f, 0f), Marker.B to markerB)
+class MarkerMap(planned: Markers) {
+    private val places = mutableMapOf(Marker.A to planned.a, Marker.B to planned.b)
 
     /** The marker the track was last corrected with. */
     var last = Marker.A

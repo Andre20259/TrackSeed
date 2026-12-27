@@ -1,5 +1,5 @@
 import type {
-  ClientMessage, Cone, ConeConfirmed, ServerMessage, Session, SessionFinish, SessionReport, SessionStart, Track, TrackSummary,
+  ClientMessage, Cone, ConeConfirmed, Markers, ServerMessage, Session, SessionFinish, SessionReport, SessionStart, Track, TrackSummary,
 } from '../../shared/messages.ts'
 import { planned, type SavedCone, type StoredSession, type TrackStore } from './store.ts'
 
@@ -160,8 +160,11 @@ export function createLive(store: TrackStore) {
     saveCones: inOrder(saveCones),
     start: inOrder(start),
     finish: inOrder(finish),
-    rename: inOrder(async (trackId: string, name: string) => {
-      if (!(await store.rename(trackId, name))) throw notFound('Track', trackId)
+    patchTrack: inOrder(async (trackId: string, change: { name?: string; markers?: Markers }) => {
+      if (change.markers && (await store.activeSession(trackId))) {
+        throw new Refused(409, 'A session is active on this track, so its markers already lie on the ground. End it before moving them.')
+      }
+      if (!(await store.patchTrack(trackId, change))) throw notFound('Track', trackId)
       await sendSnapshot(trackId)
       return track(trackId)
     }),

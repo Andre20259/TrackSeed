@@ -5,6 +5,7 @@ import { useTwinStore } from '@/stores/twin'
 import * as api from '@/api'
 
 vi.mock('@/api', () => ({
+  saveMarkers: vi.fn<typeof api.saveMarkers>(),
   saveCones: vi.fn<typeof api.saveCones>(async (trackId, cones) => ({
     ...track,
     id: trackId,
@@ -23,6 +24,7 @@ const track: Track = {
     { id: 1, x: 0, y: 0, colour: 'blue', state: 'planned' },
     { id: 2, x: 5, y: 0, colour: 'yellow', state: 'planned' },
   ],
+  markers: { a: { x: 0, y: 0 }, b: { x: 3, y: 0 } },
 }
 
 describe('twin store', () => {
@@ -79,6 +81,35 @@ describe('twin store edits', () => {
     expect(twin.changes).toBe(3) // cone 1 moved, cone 2 removed, cone 3 added
     expect(twin.track?.cones.map((c) => c.id)).toEqual([1, 3])
     expect(api.saveCones).not.toHaveBeenCalled()
+  })
+
+  it('a moved marker is an unsaved change, survives a snapshot and is saved', async () => {
+    const twin = useTwinStore()
+    twin.apply({ type: 'snapshot', track: structuredClone(track) })
+    twin.moveMarker('b', 10, 0)
+    expect(twin.changes).toBe(1)
+    twin.apply({ type: 'snapshot', track: { ...structuredClone(track), name: 'Renamed' } })
+    expect(twin.track?.markers.b).toEqual({ x: 10, y: 0 })
+    // A session that starts fixes the markers where they were saved.
+    twin.apply({ type: 'snapshot', track: { ...structuredClone(track), activeSessionId: 's1' } })
+    expect([twin.track?.markers.b.x, twin.changes]).toEqual([3, 0])
+    twin.apply({ type: 'snapshot', track: structuredClone(track) })
+    twin.moveMarker('b', 10, 0)
+    twin.revert()
+    expect(twin.changes).toBe(0)
+
+    twin.moveMarker('b', 10, 0)
+    vi.mocked(api.saveMarkers).mockRejectedValueOnce(new Error('A session is active on this track.'))
+    await twin.save()
+    expect([twin.error, twin.changes]).toEqual(['A session is active on this track.', 1])
+    expect(api.saveCones).not.toHaveBeenCalled()
+
+    const moved = { a: { x: 0, y: 0 }, b: { x: 10, y: 0 } }
+    vi.mocked(api.saveMarkers).mockResolvedValueOnce({ ...structuredClone(track), markers: moved })
+    vi.mocked(api.saveCones).mockResolvedValueOnce({ ...structuredClone(track), markers: moved })
+    await twin.save()
+    expect(api.saveMarkers).toHaveBeenLastCalledWith('t1', moved)
+    expect(twin.changes).toBe(0)
   })
 
   it('revert brings back the saved track', () => {

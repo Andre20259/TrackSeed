@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Cone } from '@shared/messages'
+import { markerDistance, type Cone, type Markers } from '@shared/messages'
 import { COLOUR_LABEL, CONE_HEX, CONE_SCALE, STATE_LABEL } from '@/lib/cones'
 
 const props = withDefaults(
   defineProps<{
     cones: Cone[]
+    /** The alignment markers A and B. */
+    markers?: Markers
+    /** The markers can be dragged too. */
+    markersEditable?: boolean
     selectedId?: number | null
     /** Cones can be dragged to a new position. */
     editable?: boolean
@@ -13,23 +17,25 @@ const props = withDefaults(
     adding?: boolean
     height?: string
   }>(),
-  { selectedId: null, editable: false, adding: false, height: '520px' },
+  { markers: undefined, markersEditable: false, selectedId: null, editable: false, adding: false, height: '520px' },
 )
 
 const emit = defineEmits<{
   select: [id: number | null]
   move: [id: number, x: number, y: number]
+  moveMarker: [marker: keyof Markers, x: number, y: number]
   add: [x: number, y: number]
 }>()
 
 const svg = ref<SVGSVGElement | null>(null)
-const drag = ref<{ id: number; x: number; y: number } | null>(null)
+const drag = ref<{ id: number | keyof Markers; x: number; y: number } | null>(null)
 
 // World y points north, SVG y points down: everything is drawn at (x, -y).
 const box = computed(() => {
-  if (!props.cones.length) return { x: -10, y: -10, w: 20, h: 20 }
-  const xs = props.cones.map((c) => c.x)
-  const ys = props.cones.map((c) => c.y)
+  const all = [...props.cones, ...(props.markers ? [props.markers.a, props.markers.b] : [])]
+  if (!all.length) return { x: -10, y: -10, w: 20, h: 20 }
+  const xs = all.map((c) => c.x)
+  const ys = all.map((c) => c.y)
   const minX = Math.min(...xs)
   const maxX = Math.max(...xs)
   const minY = Math.min(...ys)
@@ -144,6 +150,20 @@ function onConeDown(e: PointerEvent, c: Cone) {
   drag.value = { id: c.id, x: c.x, y: c.y }
 }
 
+// Markers have to be found with a tape: half metres are easier to measure. The fields beside the map take any value.
+const snap = (v: number) => Math.round(v * 2) / 2 || 0 // not -0
+const shownMarkers = computed(() => {
+  const m = props.markers
+  const d = drag.value
+  return m && { a: d?.id === 'a' ? d : m.a, b: d?.id === 'b' ? d : m.b }
+})
+function onMarkerDown(e: PointerEvent, key: keyof Markers) {
+  if (props.adding || !props.markersEditable) return
+  e.stopPropagation()
+  ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
+  drag.value = { id: key, ...props.markers![key] }
+}
+
 // The crosshair spans the map window, which changes with the zoom.
 watch(vb, () => nextTick(measureView))
 
@@ -159,7 +179,9 @@ function onMove(e: PointerEvent) {
   measureView()
   const p = toWorld(e)
   pointer.value = p
-  if (drag.value && p) drag.value = { id: drag.value.id, ...p }
+  if (!drag.value || !p) return
+  const { id } = drag.value
+  drag.value = typeof id === 'number' ? { id, ...p } : { id, x: snap(p.x), y: snap(p.y) }
 }
 
 function onUp() {
@@ -168,8 +190,13 @@ function onUp() {
   if (pn && !pn.moved) emit('select', null)
   const d = drag.value
   drag.value = null
+  if (d && typeof d.id === 'string') {
+    const m = props.markers?.[d.id]
+    if (m && (m.x !== d.x || m.y !== d.y)) emit('moveMarker', d.id, d.x, d.y)
+    return
+  }
   const c = d && props.cones.find((x) => x.id === d.id)
-  if (d && c && (c.x !== d.x || c.y !== d.y)) emit('move', d.id, d.x, d.y)
+  if (d && c && (c.x !== d.x || c.y !== d.y)) emit('move', c.id, d.x, d.y)
 }
 
 function onGround(e: PointerEvent) {
@@ -207,6 +234,23 @@ function onGround(e: PointerEvent) {
       <line x1="0" x2="0" :y1="-r" y2="0" :stroke-width="r * 0.4" />
       <line :x1="scaleM" :x2="scaleM" :y1="-r" y2="0" :stroke-width="r * 0.4" />
       <text :x="scaleM / 2" :y="-r * 1.6" :font-size="r * 3.2" text-anchor="middle">{{ scaleM }} m</text>
+    </g>
+
+    <g v-if="shownMarkers" class="markers" :class="{ 'markers-editable': markersEditable }">
+      <line
+        :x1="shownMarkers.a.x" :y1="-shownMarkers.a.y" :x2="shownMarkers.b.x" :y2="-shownMarkers.b.y"
+        :stroke-width="r * 0.35" :stroke-dasharray="`${r} ${r}`"
+      />
+      <text
+        class="marker-distance"
+        :x="(shownMarkers.a.x + shownMarkers.b.x) / 2" :y="-(shownMarkers.a.y + shownMarkers.b.y) / 2 - r * 2.3"
+        :font-size="r * 2.8" text-anchor="middle"
+      >{{ metres(markerDistance(shownMarkers)) }}</text>
+      <g v-for="key in ['a', 'b'] as const" :key="key" class="marker" :data-marker="key" @pointerdown="onMarkerDown($event, key)">
+        <title>Marker {{ key.toUpperCase() }}</title>
+        <rect :x="shownMarkers[key].x - r * 1.9" :y="-shownMarkers[key].y - r * 1.9" :width="r * 3.8" :height="r * 3.8" :rx="r * 0.5" :stroke-width="r * 0.35" />
+        <text :x="shownMarkers[key].x" :y="-shownMarkers[key].y + r * 1.05" :font-size="r * 3" text-anchor="middle">{{ key.toUpperCase() }}</text>
+      </g>
     </g>
 
     <g
@@ -337,6 +381,29 @@ function onGround(e: PointerEvent) {
 .crosshair .cone-label {
   fill: rgb(var(--v-theme-primary));
   font-weight: 600;
+}
+.markers line {
+  stroke: rgba(var(--v-theme-on-surface), 0.45);
+}
+.marker rect {
+  fill: rgb(var(--v-theme-on-surface));
+  stroke: rgb(var(--v-theme-surface));
+}
+.marker text {
+  fill: rgb(var(--v-theme-surface));
+  font-weight: 700;
+}
+.marker-distance {
+  fill: rgba(var(--v-theme-on-surface), 0.8);
+  paint-order: stroke;
+  stroke: rgb(var(--v-theme-surface));
+  stroke-width: 0.35em;
+}
+.markers-editable .marker {
+  cursor: grab;
+}
+.map-svg.adding .marker {
+  cursor: crosshair;
 }
 .scale line {
   stroke: rgba(var(--v-theme-on-surface), 0.6);

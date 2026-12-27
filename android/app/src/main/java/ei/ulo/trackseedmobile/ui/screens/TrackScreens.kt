@@ -67,6 +67,7 @@ import ei.ulo.trackseedmobile.ui.components.NoticeCard
 import ei.ulo.trackseedmobile.ui.components.StatCard
 import ei.ulo.trackseedmobile.ui.components.TrackMap
 import java.time.Instant
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -115,11 +116,17 @@ fun TrackDetailScreen(app: TrackSeedApplication, id: String, onBack: () -> Unit,
             else LinearProgressIndicator(Modifier.fillMaxWidth())
             return@DetailScaffold
         }
+        val markers = app.settings.markers(id, track.markers)
         opened?.offlineReason?.let { reason ->
             NoticeCard("${reason.trimEnd('.')}. Showing the copy on this phone.", "Retry") { reload++ }
         }
         ElevatedCard(Modifier.fillMaxWidth()) {
-            TrackMap(track.cones, Modifier.fillMaxWidth().height(260.dp).padding(16.dp), dotSize = 3.dp)
+            TrackMap(track.cones, Modifier.fillMaxWidth().height(260.dp).padding(16.dp), dotSize = 3.dp, markers = markers)
+            Text(
+                String.format(Locale.US, "Lay marker B %.2f m from marker A", markers.apart),
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatCard("${track.cones.size}", "cones", Modifier.weight(1f))

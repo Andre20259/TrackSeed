@@ -1,4 +1,6 @@
-import type { Cone, ConeColour, ConeConfirmed, SessionInfo, Track, TrackPlan, TrackSummary } from '../../shared/messages.ts'
+import {
+  DEFAULT_MARKERS, type Cone, type ConeColour, type ConeConfirmed, type Markers, type SessionInfo, type Track, type TrackPlan, type TrackSummary,
+} from '../../shared/messages.ts'
 import { trackLength } from '../../shared/trackLength.ts'
 
 export type SavedCone = { id: number; x: number; y: number; colour: ConeColour }
@@ -19,7 +21,7 @@ export interface TrackStore {
   /** Deletes the track and all its cones; false if it does not exist. */
   remove(trackId: string): Promise<boolean>
   /** false if the track does not exist. */
-  rename(trackId: string, name: string): Promise<boolean>
+  patchTrack(trackId: string, change: { name?: string; markers?: Markers }): Promise<boolean>
 
   /** Newest first. */
   sessions(): Promise<StoredSession[]>
@@ -44,7 +46,7 @@ export function memoryStore(): TrackStore {
   const tracks = new Map<string, Track>()
   const sessions = new Map<string, StoredSession>()
   const confirmations = new Map<string, string>() // message id -> session id
-  const summary = ({ cones, ...t }: Track): TrackSummary => ({ ...t, coneCount: cones.length })
+  const summary = ({ cones, markers: _m, ...t }: Track): TrackSummary => ({ ...t, coneCount: cones.length })
   const setLength = (t: Track) => {
     const m = trackLength(t)
     if (m == null) delete t.lengthM
@@ -60,7 +62,10 @@ export function memoryStore(): TrackStore {
     },
     async insert(id, plan) {
       const cones = plan.cones.map((c, i) => planned({ ...c, id: i + 1 }))
-      const track: Track = { id, name: plan.name, type: plan.type, coneCount: cones.length, uploadedAt: new Date().toISOString(), cones }
+      const track: Track = {
+        id, name: plan.name, type: plan.type, coneCount: cones.length, uploadedAt: new Date().toISOString(), cones,
+        markers: plan.markers ?? DEFAULT_MARKERS,
+      }
       setLength(track)
       tracks.set(id, track)
       return summary(track)
@@ -77,9 +82,10 @@ export function memoryStore(): TrackStore {
       for (const { info } of sessions.values()) if (info.trackId === trackId) info.trackId = null
       return tracks.delete(trackId)
     },
-    async rename(trackId, name) {
+    async patchTrack(trackId, { name, markers }) {
       const t = tracks.get(trackId)
-      if (t) t.name = name
+      if (t && name != null) t.name = name
+      if (t && markers) t.markers = markers
       return !!t
     },
     async sessions() {
@@ -126,6 +132,7 @@ interface TrackRow {
   type: TrackSummary['type']
   cone_count: number
   length_m: number | null
+  markers: Markers | null
   uploaded_at: Date
 }
 
@@ -196,6 +203,7 @@ export async function pgStore(query: Query): Promise<TrackStore> {
     end $$`)
 
   await query(`alter table tracks add column if not exists length_m double precision`)
+  await query(`alter table tracks add column if not exists markers jsonb`) // null: the default places
   await query(`
     create table if not exists sessions (
       id text primary key,
@@ -243,7 +251,7 @@ export async function pgStore(query: Query): Promise<TrackStore> {
   }
 
   const summaries = `
-    select t.id, t.name, t.type, t.uploaded_at, t.length_m, count(c.id)::int as cone_count
+    select t.id, t.name, t.type, t.uploaded_at, t.length_m, t.markers, count(c.id)::int as cone_count
     from tracks t left join cones c on c.track_id = t.id`
   const cone = 'id, x, y, colour'
 
@@ -257,7 +265,7 @@ export async function pgStore(query: Query): Promise<TrackStore> {
       const { rows } = await query<TrackRow>(`${summaries} where t.id = $1 group by t.id`, [id])
       if (!rows[0]) return null
       const cones = await query<Cone>(`select ${cone} from cones where track_id = $1 order by id`, [id])
-      return { ...toSummary(rows[0]), cones: cones.rows.map(planned) }
+      return { ...toSummary(rows[0]), cones: cones.rows.map(planned), markers: rows[0].markers ?? DEFAULT_MARKERS }
     },
 
     async insert(id, plan) {
@@ -265,14 +273,14 @@ export async function pgStore(query: Query): Promise<TrackStore> {
       const numbered = plan.cones.map((c, i) => ({ ...c, id: i + 1 }))
       const { rows } = await query<TrackRow>(
         `with t as (
-           insert into tracks (id, name, type) values ($1, $2, $3) returning id, name, type, uploaded_at, length_m
+           insert into tracks (id, name, type, markers) values ($1, $2, $3, $6::jsonb) returning id, name, type, uploaded_at, length_m
          ), c as (
            insert into cones (track_id, id, x, y, colour)
            select t.id, r.id, r.x, r.y, r.colour
            from t, jsonb_to_recordset($4::jsonb) as r(id int, x float8, y float8, colour text)
          )
          select t.*, $5::int as cone_count from t`,
-        [id, plan.name, plan.type, JSON.stringify(numbered), numbered.length],
+        [id, plan.name, plan.type, JSON.stringify(numbered), numbered.length, plan.markers ? JSON.stringify(plan.markers) : null],
       )
       await setLength(id, plan)
       const lengthM = trackLength(plan)
@@ -309,8 +317,11 @@ export async function pgStore(query: Query): Promise<TrackStore> {
       return rows.length > 0
     },
 
-    async rename(trackId, name) {
-      const { rows } = await query(`update tracks set name = $2 where id = $1 returning id`, [trackId, name])
+    async patchTrack(trackId, { name, markers }) {
+      const { rows } = await query(
+        `update tracks set name = coalesce($2, name), markers = coalesce($3::jsonb, markers) where id = $1 returning id`,
+        [trackId, name ?? null, markers ? JSON.stringify(markers) : null],
+      )
       return rows.length > 0
     },
 

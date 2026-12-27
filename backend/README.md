@@ -26,7 +26,7 @@ With `TEAM_TOKEN` set, every request needs it: `Authorization: Bearer <token>` (
 | `GET` | `/api/tracks` | List of tracks (summaries) |
 | `GET` | `/api/tracks/:id` | One track with its cones, in their current state if a session is active |
 | `POST` | `/api/tracks` | Upload a track; the body must match `../shared/track.schema.json` |
-| `PATCH` | `/api/tracks/:id` | Rename: `{name}` |
+| `PATCH` | `/api/tracks/:id` | Rename (`{name}`) or move the alignment markers (`{markers: {a: {x, y}, b: {x, y}}}`, refused during a session) |
 | `PUT` | `/api/tracks/:id/cones` | Save all the cones of an edited track |
 | `DELETE` | `/api/tracks/:id` | Delete a track (its session reports stay) |
 | `GET` | `/api/sessions`, `/api/sessions/:id` | Sessions, and one with its cones (the report) |

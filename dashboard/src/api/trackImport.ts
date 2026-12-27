@@ -7,6 +7,7 @@ export interface ImportedTrack {
   name?: string
   type?: TrackType
   cones: unknown
+  markers?: unknown
   notes: string[]
 }
 
@@ -51,6 +52,7 @@ export function readTrackFile(text: string): ImportedTrack | { error: string } {
       name: typeof o.name === 'string' ? o.name : undefined,
       type: o.type as TrackType | undefined,
       cones: o.cones,
+      ...(o.markers !== undefined && { markers: o.markers }),
       notes: [],
     }
   }

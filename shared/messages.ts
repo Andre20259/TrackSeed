@@ -1,5 +1,5 @@
 // Types shared by the dashboard and the backend (and mirrored by the Android app).
-// Positions are in metres in the track's local frame: origin at marker A, x east, y north.
+// Positions are in metres in the track's local frame: x east, y north. Marker A is at the origin unless `markers` says otherwise.
 
 // 'orange' is the small orange cone; 'big_orange' the large one used at start, finish and timing lines.
 export type ConeColour = 'blue' | 'yellow' | 'orange' | 'big_orange'
@@ -36,11 +36,26 @@ export interface Cone {
   attempts?: number
 }
 
+/** Where the printed markers A and B lie, in the track's frame. The phone finds the track from them. */
+export interface Markers {
+  a: { x: number; y: number }
+  b: { x: number; y: number }
+}
+
+export const DEFAULT_MARKERS: Markers = { a: { x: 0, y: 0 }, b: { x: 3, y: 0 } }
+
+export const markerDistance = ({ a, b }: Markers) => Math.hypot(b.x - a.x, b.y - a.y)
+
+/** Closer together, the few centimetres of error in each marker would turn the whole track. */
+export const MIN_MARKER_DISTANCE_M = 2
+
 /** The open track format teams upload (track.schema.json describes the same shape). */
 export interface TrackPlan {
   name: string
   type: TrackType
   cones: { x: number; y: number; colour: ConeColour }[]
+  /** DEFAULT_MARKERS when absent. */
+  markers?: Markers
 }
 
 export interface TrackSummary {
@@ -57,6 +72,8 @@ export interface TrackSummary {
 
 export interface Track extends TrackSummary {
   cones: Cone[]
+  /** Can't change while a session is active: the printed markers already lie on the ground. */
+  markers: Markers
 }
 
 /** One setting-out of a track by one placer. At most one session per track is active. */

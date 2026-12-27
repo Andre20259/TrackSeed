@@ -30,7 +30,7 @@ Placing cones needs an [ARCore phone](https://developers.google.com/ar/devices).
 | `docs/presentation/` | Slide decks (EN and PT). |
 | `docs/markers/` | Printable markers (ARCore Augmented Images): A and B align the track, C to H correct drift, and the script that makes them. |
 
-Track coordinates are in metres in the track's local frame, with the origin at marker A, x pointing east and y pointing north.
+Track coordinates are in metres in the track's local frame, with x pointing east and y pointing north. Marker A is at the origin unless the track says otherwise.
 
 ## Running
 

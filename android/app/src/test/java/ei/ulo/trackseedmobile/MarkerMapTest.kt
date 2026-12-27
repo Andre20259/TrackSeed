@@ -8,6 +8,7 @@ import ei.ulo.trackseedmobile.ar.heading
 import ei.ulo.trackseedmobile.ar.steady
 import ei.ulo.trackseedmobile.ar.turnedPose
 import ei.ulo.trackseedmobile.data.Alignment
+import ei.ulo.trackseedmobile.data.Markers
 import ei.ulo.trackseedmobile.data.Vec2
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -16,7 +17,7 @@ import kotlin.math.PI
 
 class MarkerMapTest {
     private val start = Alignment(0.5f, Vec2(2f, 1f))
-    private val map = MarkerMap(Vec2(3f, 0f))
+    private val map = MarkerMap(Markers())
 
     private fun assertAt(expected: Vec2, actual: Vec2) = assertEquals(0f, (actual - expected).length, 0.001f)
 

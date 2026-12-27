@@ -38,9 +38,16 @@ class AppSettings(context: Context) {
         get() = prefs.getFloat("markerWidthM", MARKER_A3_M)
         set(value) = prefs.edit { putFloat("markerWidthM", value) }
 
-    /** Where marker B lies on this track, in the track's frame. Marker A is always at the origin. */
-    fun markerB(trackId: String) = Vec2(prefs.getFloat("bx:$trackId", 3f), prefs.getFloat("by:$trackId", 0f))
-    fun setMarkerB(trackId: String, at: Vec2) = prefs.edit { putFloat("bx:$trackId", at.x).putFloat("by:$trackId", at.y) }
+    /**
+     * The track's markers, with B where this phone's user put it instead. That lasts until the dashboard moves the
+     * markers ([planned] changes). Choices from before the dashboard could do that were made for the default places.
+     */
+    fun markers(trackId: String, planned: Markers): Markers =
+        if (prefs.getString("bfor:$trackId", Markers().toString()) != planned.toString()) planned
+        else planned.copy(b = Vec2(prefs.getFloat("bx:$trackId", planned.b.x), prefs.getFloat("by:$trackId", planned.b.y)))
+
+    fun setMarkerB(trackId: String, planned: Markers, at: Vec2) =
+        prefs.edit { putString("bfor:$trackId", planned.toString()).putFloat("bx:$trackId", at.x).putFloat("by:$trackId", at.y) }
 
     companion object {
         // Reaches the PC through "adb reverse tcp:3000 tcp:3000", on the emulator and on a USB phone.

@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import type { ConeColour, ServerMessage, Session, SessionReport, Track, TrackPlan, TrackSummary } from '@shared/messages'
+import type { ConeColour, Markers, ServerMessage, Session, SessionReport, Track, TrackPlan, TrackSummary } from '@shared/messages'
 
 // Everything comes from the backend; Vite forwards /api to it in development.
 const UNREACHABLE = 'Cannot reach the backend. Is it running (npm run dev in TrackSeed/backend)?'
@@ -36,6 +36,9 @@ export const login = (token: string) => backend<null>('/login', json('POST', { t
 
 export const renameTrack = (id: string, name: string) =>
   backend<Track>(`/tracks/${encodeURIComponent(id)}`, json('PATCH', { name }))
+
+export const saveMarkers = (id: string, markers: Markers) =>
+  backend<Track>(`/tracks/${encodeURIComponent(id)}`, json('PATCH', { markers }))
 
 /**
  * Follows a track live; returns the function that stops. Reconnects by itself: the server starts every

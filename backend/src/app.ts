@@ -2,7 +2,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import websocket from '@fastify/websocket'
 import Fastify, { type FastifyRequest } from 'fastify'
-import { DEFAULT_TOLERANCE_CM, type ClientMessage, type TrackPlan } from '../../shared/messages.ts'
+import {
+  DEFAULT_TOLERANCE_CM, MIN_MARKER_DISTANCE_M, markerDistance, type ClientMessage, type Markers, type TrackPlan,
+} from '../../shared/messages.ts'
 import { createLive } from './live.ts'
 import type { SavedCone, TrackStore } from './store.ts'
 
@@ -44,6 +46,9 @@ const clientMessageSchema = {
     object({ type: { const: 'session_finish' }, msgId: id, at, sessionId: id, car: text(40) }),
   ],
 }
+
+const tooClose = (m?: Markers) => !!m && markerDistance(m) < MIN_MARKER_DISTANCE_M
+const TOO_CLOSE = { message: `Markers A and B must be at least ${MIN_MARKER_DISTANCE_M} m apart.` }
 
 type Id = { Params: { id: string } }
 
@@ -101,14 +106,27 @@ export function buildApp(store: TrackStore, { logger = false, teamToken }: AppOp
   app.get<Id>('/api/tracks/:id', (req) => live.track(req.params.id))
 
   app.post<{ Body: TrackPlan }>('/api/tracks', { schema: { body: trackSchema } }, async (req, reply) => {
+    if (tooClose(req.body.markers)) return reply.code(400).send(TOO_CLOSE)
     const plan = { ...req.body, name: req.body.name.trim() }
     return reply.code(201).send(await store.insert(newTrackId(plan.name), plan))
   })
 
-  app.patch<Id & { Body: { name: string } }>(
+  app.patch<Id & { Body: { name?: string; markers?: Markers } }>(
     '/api/tracks/:id',
-    { schema: { body: object({ name: trackSchema.properties.name }) } },
-    (req) => live.rename(req.params.id, req.body.name.trim()),
+    {
+      schema: {
+        body: {
+          ...object({}, { name: trackSchema.properties.name, markers: trackSchema.properties.markers }),
+          minProperties: 1,
+          definitions: trackSchema.definitions,
+        },
+      },
+    },
+    (req, reply) => {
+      const { name, markers } = req.body
+      if (tooClose(markers)) return reply.code(400).send(TOO_CLOSE)
+      return live.patchTrack(req.params.id, { name: name?.trim(), markers })
+    },
   )
 
   // Saves an edited track in one go: cones left out are removed, new ids are added.

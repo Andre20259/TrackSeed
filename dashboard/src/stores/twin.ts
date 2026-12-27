@@ -1,9 +1,12 @@
 import { computed, ref, toRaw } from 'vue'
 import { defineStore } from 'pinia'
-import type { Cone, ConeColour, ConeState, ServerMessage, Track } from '@shared/messages'
+import type { Cone, ConeColour, ConeState, Markers, ServerMessage, Track } from '@shared/messages'
 import * as api from '@/api'
 
 const edited = (a: Cone, b: Cone) => a.x !== b.x || a.y !== b.y || a.colour !== b.colour
+/** How many of the two markers differ. */
+const markersMoved = (a?: Markers, b?: Markers) =>
+  a && b ? (['a', 'b'] as const).filter((m) => a[m].x !== b[m].x || a[m].y !== b[m].y).length : 0
 
 /**
  * The open track's digital twin. `track` is what the map shows: the saved track plus any edits not
@@ -46,7 +49,10 @@ export const useTwinStore = defineStore('twin', () => {
       if (!before.has(c.id)) cones.push(taken.has(c.id) ? { ...c, id: ++free } : c)
     }
     const plain = structuredClone(toRaw(next))
-    track.value = { ...plain, cones: structuredClone(cones.map((c) => toRaw(c))), coneCount: cones.length }
+    // A session fixes the markers, so a move not saved before it started is dropped.
+    const moved = !next.activeSessionId && markersMoved(saved.value?.markers, track.value?.markers)
+    const markers = structuredClone(toRaw(moved ? track.value!.markers : plain.markers))
+    track.value = { ...plain, markers, cones: structuredClone(cones.map((c) => toRaw(c))), coneCount: cones.length }
     saved.value = plain
     if (!cones.some((c) => c.id === selectedId.value)) selectedId.value = null
   }
@@ -64,7 +70,7 @@ export const useTwinStore = defineStore('twin', () => {
       cones.sort((a, b) => a.id - b.id)
       if (msg.cone.confirmedAt) delays.value.push(Date.now() - Date.parse(msg.cone.confirmedAt))
     }
-    rebase({ ...now, cones: cones.map((c) => toRaw(c)), coneCount: cones.length })
+    rebase({ ...toRaw(now), cones: cones.map((c) => toRaw(c)), coneCount: cones.length })
   }
 
   let opening = 0
@@ -111,7 +117,7 @@ export const useTwinStore = defineStore('twin', () => {
     (track.value?.cones ?? []).filter((c) => ['wrong_colour', 'missing', 'placed'].includes(c.state)),
   )
 
-  /** Cones added, removed, moved or recoloured since the last save. */
+  /** Cones added, removed, moved or recoloured, and markers moved, since the last save. */
   const changes = computed(() => {
     const before = new Map((saved.value?.cones ?? []).map((c) => [c.id, c]))
     const now = track.value?.cones ?? []
@@ -120,7 +126,7 @@ export const useTwinStore = defineStore('twin', () => {
       const b = before.get(c.id)
       if (!b || edited(b, c)) n++
     }
-    return n
+    return n + markersMoved(saved.value?.markers, track.value?.markers)
   })
 
   // An edited cone gets new guidance, so it goes back to planned.
@@ -147,13 +153,24 @@ export const useTwinStore = defineStore('twin', () => {
     if (selectedId.value === coneId) selectedId.value = null
   }
 
+  function moveMarker(marker: keyof Markers, x: number, y: number) {
+    if (track.value) track.value.markers[marker] = { x, y }
+  }
+
   async function save() {
     const t = track.value
     if (!t || saving.value) return
     saving.value = true
     error.value = null
     try {
-      const sent = await api.saveCones(t.id, t.cones.map(({ id, x, y, colour }) => ({ id, x, y, colour })))
+      // First, because the server may refuse them; the cones' edits then stay here.
+      if (markersMoved(saved.value?.markers, t.markers)) {
+        const moved = await api.saveMarkers(t.id, t.markers)
+        if (track.value?.id !== moved.id) return
+        rebase(moved)
+      }
+      const cones = track.value?.cones ?? []
+      const sent = await api.saveCones(t.id, cones.map(({ id, x, y, colour }) => ({ id, x, y, colour })))
       if (track.value?.id === sent.id) show(sent)
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
@@ -187,7 +204,7 @@ export const useTwinStore = defineStore('twin', () => {
 
   return {
     track, selectedId, selected, lastUpdate, error, saving, live, connected, delays, medianDelayMs, endSession, rename, counts, total, done, alerts, changes,
-    apply, open, close, save, revert, addCone, removeCone,
+    apply, open, close, save, revert, addCone, removeCone, moveMarker,
     moveCone: (coneId: number, x: number, y: number) => edit(coneId, { x, y }),
     setColour: (coneId: number, colour: ConeColour) => edit(coneId, { colour }),
   }

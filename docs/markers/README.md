@@ -1,6 +1,6 @@
 # Alignment markers
 
-Markers A and B align the track plan in the app. Marker A is the origin of the track coordinates, and the line from A to B sets the heading. Markers C to H are optional: they correct the drift that builds up while walking, and give ARCore something to follow on smooth ground such as asphalt. The app recognises them with [ARCore Augmented Images](https://developers.google.com/ar/develop/augmented-images).
+Markers A and B align the track plan in the app. Marker A fixes the position, and the line from A to B sets the heading. Where both go is part of the track: drag them on the map in the dashboard (**Edit track**). By default A is at the origin and B at (3, 0). They need at least 2 m between them, and a long track needs more. Markers C to H are optional: they correct the drift that builds up while walking, and give ARCore something to follow on smooth ground such as asphalt. The app recognises them with [ARCore Augmented Images](https://developers.google.com/ar/develop/augmented-images).
 
 | File | Use |
 |------|-----|
@@ -17,7 +17,7 @@ Prefer A3: ARCore only detects a marker once it fills at least 25% of the camera
 1. Print at **100% / actual size**. Turn off "fit to page" in the print dialog.
 2. Measure the black frame and the 100 mm bar. The frame must measure 270 mm on A3 or 180 mm on A4. If it doesn't, the printer scaled the page.
 3. Mount each sheet flat on rigid board, and laminate it or put it in a sleeve. Wrinkled or curved sheets track badly.
-4. Lay each marker flat at its surveyed point, with the marker's centre on the point. B goes at the position given for it in the track plan.
+4. Lay each marker flat at its surveyed point, with the marker's centre on the point. The dashboard and the app show how far B goes from A.
 
 ## Extra markers (C to H)
 

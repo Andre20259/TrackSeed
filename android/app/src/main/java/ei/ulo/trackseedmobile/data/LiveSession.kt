@@ -34,6 +34,7 @@ data class ActiveSession(
     val cones: List<Cone>,
     /** Ended from the dashboard: nothing more can be placed, only the car is left to choose. */
     val ended: Boolean = false,
+    val markers: Markers = Markers(),
 ) {
     val done get() = cones.count { it.state != ConeState.Planned }
     val problems get() = cones.filter { it.state.problem }
@@ -127,7 +128,7 @@ class LiveSession(private val dir: File, private val api: Api) {
         check(_state.value.session == null) { "Finish the current session first." }
         val id = UUID.randomUUID().toString()
         val plan = track.cones.map { Cone(it.x, it.y, it.color, it.id) }
-        _state.update { it.copy(session = ActiveSession(id, track.summary.id, track.summary.name, toleranceCm, plan), problem = null) }
+        _state.update { it.copy(session = ActiveSession(id, track.summary.id, track.summary.name, toleranceCm, plan, markers = track.markers), problem = null) }
         enqueue(track.summary.id, "session_start", id) { put("placer", placer).put("toleranceCm", toleranceCm) }
     }
 
@@ -272,7 +273,9 @@ class LiveSession(private val dir: File, private val api: Api) {
                 val track = TrackJson.track(m.getJSONObject("track"))
                 val starting = queue.any { it.type == "session_start" && it.sessionId == session.id }
                 if (starting || track.summary.activeSessionId == session.id) {
-                    show(session.copy(cones = track.cones.map { merge(session, it, starting) }))
+                    // Moved in the dashboard after this phone got the track. Once a cone is down the ones on the ground count.
+                    val markers = if (session.done == 0) track.markers else session.markers
+                    show(session.copy(cones = track.cones.map { merge(session, it, starting) }, markers = markers))
                 } else if (!session.ended) {
                     _state.update { it.copy(session = session.copy(ended = true), problem = "This session was ended in the dashboard.") }
                 }
@@ -308,7 +311,7 @@ class LiveSession(private val dir: File, private val api: Api) {
         val json = JSONObject().put("queue", JSONArray(queue.map { JSONObject().put("trackId", it.trackId).put("message", it.message) }))
         _state.value.session?.let { s ->
             json.put("session", JSONObject().put("id", s.id).put("trackId", s.trackId).put("trackName", s.trackName)
-                .put("toleranceCm", s.toleranceCm).put("ended", s.ended).put("cones", JSONArray(s.cones.map(TrackJson::write))))
+                .put("toleranceCm", s.toleranceCm).put("ended", s.ended).put("markers", TrackJson.write(s.markers)).put("cones", JSONArray(s.cones.map(TrackJson::write))))
         }
         // Written aside and swapped in, so a crash in the middle leaves the previous version.
         val temp = File(dir, "live.tmp")
@@ -320,7 +323,7 @@ class LiveSession(private val dir: File, private val api: Api) {
         val session = json.optJSONObject("session")?.let { s ->
             ActiveSession(
                 s.getString("id"), s.getString("trackId"), s.getString("trackName"), s.getInt("toleranceCm"),
-                s.getJSONArray("cones").objects().map(TrackJson::cone), s.getBoolean("ended"),
+                s.getJSONArray("cones").objects().map(TrackJson::cone), s.getBoolean("ended"), TrackJson.markers(s),
             )
         }
         queue.addAll(json.getJSONArray("queue").objects().map { Queued(it.getString("trackId"), it.getJSONObject("message")) })

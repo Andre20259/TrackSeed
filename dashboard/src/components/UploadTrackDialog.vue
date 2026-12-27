@@ -20,7 +20,7 @@ const sending = ref(false)
 const typeItems = TRACK_TYPES.map((t) => ({ title: TRACK_TYPE_LABEL[t], value: t }))
 
 const check = computed(() =>
-  imported.value && type.value ? checkTrackPlan({ name: name.value, type: type.value, cones: imported.value.cones }) : null,
+  imported.value && type.value ? checkTrackPlan({ name: name.value, type: type.value, cones: imported.value.cones, markers: imported.value.markers }) : null,
 )
 const plan = computed(() => (check.value?.ok ? check.value.plan : null))
 const errors = computed(() => (check.value && !check.value.ok ? check.value.errors : []))
@@ -110,7 +110,7 @@ async function send() {
 
           <template v-if="plan">
             <v-card class="mb-3">
-              <TwinMap :cones="preview" height="260px" />
+              <TwinMap :cones="preview" :markers="plan?.markers" height="260px" />
             </v-card>
             <div class="text-body-medium mb-2">
               {{ plan.cones.length }} cones: {{ colourCounts.blue }} blue, {{ colourCounts.yellow }} yellow,

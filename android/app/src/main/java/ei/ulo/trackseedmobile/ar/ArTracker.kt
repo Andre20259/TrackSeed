@@ -21,6 +21,7 @@ import ei.ulo.trackseedmobile.data.Alignment
 import ei.ulo.trackseedmobile.data.Box
 import ei.ulo.trackseedmobile.data.Cone
 import ei.ulo.trackseedmobile.data.ConeColor
+import ei.ulo.trackseedmobile.data.Markers
 import ei.ulo.trackseedmobile.data.Vec2
 import io.github.sceneview.ar.arcore.cameraImage
 import io.github.sceneview.ar.arcore.toArgbBitmap
@@ -48,7 +49,7 @@ class Picture(val jpeg: ByteArray, val width: Int, val height: Int, val box: Box
  * corrects it ([MarkerMap]). An ARCore anchor is kept at the last marker seen, because ARCore keeps improving its map:
  * anchors move along with it, plain coordinates do not.
  */
-class ArTracker(private val assets: AssetManager, private val markerWidthM: Float, private val markerB: Vec2) {
+class ArTracker(private val assets: AssetManager, private val markerWidthM: Float, private val planned: Markers) {
     /** While aligning: how much of each marker's position was measured, from 0 to 1. At 1 the marker is fixed. */
     val scanned = mutableStateMapOf<Marker, Float>()
     var alignment by mutableStateOf<Alignment?>(null)
@@ -82,13 +83,11 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
 
     private val looks = mutableMapOf<Marker, List<Look>>()
     private val first = mutableMapOf<Marker, Anchor>() // A and B, until both are scanned
-    private var markers = MarkerMap(markerB)
+    private var markers = MarkerMap(planned)
     private var anchor: Anchor? = null // at the last marker, turned like the track
     private var lastStep: Vec2? = null
     private var lastView = 0L
     private var pendingPicture: Pair<Pair<Vec2, ConeColor>, (Picture) -> Unit>? = null
-
-    private fun onTrack(m: Marker) = if (m == Marker.A) Vec2(0f, 0f) else markerB
 
     fun configure(session: Session, config: Config) {
         config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
@@ -110,7 +109,7 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
         first.clear()
         anchor?.detach()
         anchor = null
-        markers = MarkerMap(markerB)
+        markers = MarkerMap(planned)
         alignment = null
         mismatchM = null
         note = null
@@ -182,9 +181,9 @@ class ArTracker(private val assets: AssetManager, private val markerWidthM: Floa
             first[marker] = session.createAnchor(Pose.makeTranslation(seen.at.x, seen.height, -seen.at.y))
             val a = first[Marker.A]?.pose?.ground() ?: continue
             val b = first[Marker.B]?.pose?.ground() ?: continue
-            mismatchM = (b - a).length - markerB.length
+            mismatchM = (b - a).length - planned.apart
             markers.startAt(marker)
-            hold(session, Alignment.from(Vec2(0f, 0f), a, markerB, b))
+            hold(session, Alignment.from(planned.a, a, planned.b, b))
             first.values.forEach { it.detach() }
             first.clear()
         }

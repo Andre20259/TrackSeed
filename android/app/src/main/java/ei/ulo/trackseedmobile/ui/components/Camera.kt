@@ -150,15 +150,15 @@ fun CameraSheet(step: Any, modifier: Modifier = Modifier, content: @Composable C
     }
 }
 
-/** Status line at the top of a camera sheet: big icon, title and subtitle. */
+/** Status line at the top of a camera sheet: big icon, title and, if there is more to say, a subtitle. */
 @Composable
-fun SheetStatus(icon: ImageVector, title: String, subtitle: String) {
+fun SheetStatus(icon: ImageVector, title: String, subtitle: String? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp))
         Spacer(Modifier.width(16.dp))
         Column {
             Text(title, style = MaterialTheme.typography.titleLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

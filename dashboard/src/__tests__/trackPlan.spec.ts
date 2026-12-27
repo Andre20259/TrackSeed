@@ -28,6 +28,14 @@ describe('checkTrackPlan', () => {
     expect(errors[2]).toContain('Cone 1')
   })
 
+  it('takes marker positions, at least 2 m apart', () => {
+    const base = { name: 'T', type: 'skidpad', cones: [{ x: 0, y: 0, colour: 'orange' }] }
+    const markers = { a: { x: 1, y: 0 }, b: { x: 6, y: 0 } }
+    expect(checkTrackPlan({ ...base, markers })).toMatchObject({ ok: true, plan: { markers } })
+    expect(checkTrackPlan({ ...base, markers: { a: { x: 1, y: 0 }, b: { x: 2, y: 0 } } }).ok).toBe(false)
+    expect(checkTrackPlan({ ...base, markers: { a: { x: 1, y: 0 } } }).ok).toBe(false)
+  })
+
   it('trims the name', () => {
     const r = checkTrackPlan({ name: '  Skidpad ', type: 'skidpad', cones: [{ x: 0, y: 0, colour: 'orange' }] })
     expect(r.ok && r.plan.name).toBe('Skidpad')

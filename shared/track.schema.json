@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "TrackSeed track plan",
-  "description": "A Formula Student track as a list of cones. Positions are in metres in the track's local frame: origin at marker A, x east, y north.",
+  "description": "A Formula Student track as a list of cones. Positions are in metres in the track's local frame: x east, y north. Marker A is at the origin unless \"markers\" says otherwise.",
   "type": "object",
   "required": ["name", "type", "cones"],
   "additionalProperties": false,
@@ -24,6 +24,27 @@
             "enum": ["blue", "yellow", "orange", "big_orange"]
           }
         }
+      }
+    },
+    "markers": {
+      "description": "Where the printed alignment markers A and B lie, at least 2 m apart. Without it: A at (0, 0) and B at (3, 0).",
+      "type": "object",
+      "required": ["a", "b"],
+      "additionalProperties": false,
+      "properties": {
+        "a": { "$ref": "#/definitions/point" },
+        "b": { "$ref": "#/definitions/point" }
+      }
+    }
+  },
+  "definitions": {
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number", "minimum": -5000, "maximum": 5000 },
+        "y": { "type": "number", "minimum": -5000, "maximum": 5000 }
       }
     }
   }

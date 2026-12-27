@@ -1,12 +1,15 @@
 package ei.ulo.trackseedmobile
 
 import ei.ulo.trackseedmobile.data.ConeColor
+import ei.ulo.trackseedmobile.data.Markers
 import ei.ulo.trackseedmobile.data.TrackJson
 import ei.ulo.trackseedmobile.data.TrackType
+import ei.ulo.trackseedmobile.data.Vec2
 import ei.ulo.trackseedmobile.data.formatDay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.json.JSONObject
 
 /** The JSON below has the shape the TrackSeed backend sends (GET /api/tracks and /api/tracks/:id). */
 class TrackJsonTest {
@@ -28,6 +31,15 @@ class TrackJsonTest {
         assertEquals(ConeColor.Orange, t.cones[2].color)
         assertEquals(-0.3f, t.cones[0].x)
         assertEquals(1, t.count(ConeColor.BigOrange))
+    }
+
+    @Test
+    fun readsTheMarkersAndUsesTheDefaultsInOldCopies() {
+        assertEquals(Markers(Vec2(0f, 0f), Vec2(3f, 0f)), TrackJson.track(track).markers)
+        val moved = Markers(Vec2(1f, 2f), Vec2(11f, 2.5f))
+        val sent = track.dropLast(1) + ""","markers":{"a":{"x":1,"y":2},"b":{"x":11,"y":2.5}}}"""
+        assertEquals(moved, TrackJson.track(sent).markers)
+        assertEquals(moved, TrackJson.markers(JSONObject().put("markers", TrackJson.write(moved))))
     }
 
     @Test
