@@ -7,8 +7,10 @@ Markers A and B align the track plan in the app. Marker A fixes the position, an
 | `markers_A3.pdf` | Print this one. Page 1 is A and page 2 is B, each 270 mm wide. |
 | `markers_A4.pdf` | For printers without A3. Each marker is 180 mm wide. |
 | `markers_extra_A3.pdf`, `markers_extra_A4.pdf` | Markers C to H, one per page. Print them at the same size as A and B: the app has one marker size. |
+| `patterns_A3.pdf`, `patterns_A4.pdf` | 12 different sheets of random shapes, not markers. See [Pattern sheets](#pattern-sheets). |
 | `marker_A.png` to `marker_H.png` | Reference images the app registers with ARCore. The app's copies are in `android/app/src/main/assets/markers`. |
-| `make_markers.py` | Regenerates all of the above (`python docs/markers/make_markers.py`). |
+| `make_markers.py` | Regenerates the markers (`python docs/markers/make_markers.py`). |
+| `make_patterns.py` | Regenerates the pattern sheets (`python docs/markers/make_patterns.py`). |
 
 Prefer A3: ARCore only detects a marker once it fills at least 25% of the camera view, so a bigger print means you can stand further away.
 
@@ -29,6 +31,14 @@ Prefer A3: ARCore only detects a marker once it fills at least 25% of the camera
 If a marker seems to have moved more than 1 m, the app doesn't use it. If it was drift, press **Realign** and scan it.
 
 An extra marker is only as accurate as the track was when it was saved, so it stops drift from building up but doesn't improve the alignment itself. The app forgets the extra markers when you leave the camera.
+
+## Pattern sheets
+
+These only give ARCore something to follow on smooth ground. The app doesn't recognise them, so they need no scan and any print size works, but they can't correct drift or show how far the track shifted. Use them to fill the gaps between markers.
+
+- Tape them flat about 1 m apart before you align, and don't move them during the session.
+- Print each page once. Two copies of the same page can confuse ARCore.
+- Use matte paper and don't laminate it: reflections hide the shapes.
 
 ## Width to register in the app
 

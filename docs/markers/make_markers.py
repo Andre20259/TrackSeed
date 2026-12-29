@@ -39,7 +39,7 @@ def font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size)
 
 
-def marker(letter: str, seed: str) -> Image.Image:
+def shapes(seed: str) -> Image.Image:
     """Black-on-white scatter of random shapes: many unique corners, no repeating pattern."""
     rnd = random.Random(seed)
     im = Image.new("1", (SIZE, SIZE), 255)
@@ -61,6 +61,12 @@ def marker(letter: str, seed: str) -> Image.Image:
                 a, k = a0 + 2 * math.pi * i / n, r * rnd.uniform(0.5, 1.2)
                 pts.append((x + k * math.cos(a), y + k * math.sin(a)))
             d.polygon(pts, fill=0)
+    return im
+
+
+def marker(letter: str, seed: str) -> Image.Image:
+    im = shapes(seed)
+    d = ImageDraw.Draw(im)
     # Big letter with a white halo so people can tell the markers apart.
     d.text((SIZE / 2, SIZE / 2), letter, font=font(int(SIZE * 0.45)), fill=0, anchor="mm",
            stroke_width=SIZE // 60, stroke_fill=255)
