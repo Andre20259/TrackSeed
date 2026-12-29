@@ -3,8 +3,8 @@ package ei.ulo.trackseedmobile.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The team's cars, chosen by hand until the on-device car classifier exists. */
-val CARS = listOf("T26", "T24")
+/** The team's cars, by the names the car classifier gives them. A new car has to be added here too. */
+val CARS = listOf("T26", "T24", "T14", "T06")
 
 /** A session as the backend reports it. [cones] is empty in the list. */
 data class Session(

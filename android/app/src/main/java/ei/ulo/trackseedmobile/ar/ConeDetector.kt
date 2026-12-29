@@ -114,7 +114,7 @@ class ConeDetector(private val assets: AssetManager) : AutoCloseable {
 
     /** The cones in an upright picture. Call from one thread only. */
     internal fun detect(picture: Bitmap): List<Detection> {
-        val run = model ?: load().also { model = it }
+        val run = model ?: assets.model("cones.tflite").also { model = it }
         // As in training: the whole picture in a square, with grey bars where it does not fit.
         val fit = Fit(picture.width, picture.height)
         val square = Bitmap.createBitmap(INPUT, INPUT, Bitmap.Config.ARGB_8888)
@@ -139,18 +139,19 @@ class ConeDetector(private val assets: AssetManager) : AutoCloseable {
         return readDetections(FloatArray(ROWS * 6).also { output.asFloatBuffer().get(it) }, fit)
     }
 
-    private fun load(): Interpreter {
-        val file = assets.openFd("cones.tflite").use { fd ->
-            fd.createInputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength) }
-        }
-        return Interpreter(file, Interpreter.Options().setNumThreads(4))
-    }
-
     override fun close() {
         closed = true
         worker.execute { model?.close() } // after the image it may still be working on
         worker.shutdown()
     }
+}
+
+/** The TFLite model in the asset called [name]. */
+internal fun AssetManager.model(name: String): Interpreter {
+    val file = openFd(name).use { fd ->
+        fd.createInputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength) }
+    }
+    return Interpreter(file, Interpreter.Options().setNumThreads(4))
 }
 
 /** How a picture of [width] x [height] lies in the model's square input. */
@@ -181,8 +182,13 @@ private fun Box.overlap(o: Box): Float {
 }
 
 /** From pixels of the camera image to pixels of the AR view, which shows a cut-out of it. */
-private fun Frame.toView(box: Box): Box {
+private fun Frame.toView(box: Box) = convert(box, Coordinates2d.IMAGE_PIXELS, Coordinates2d.VIEW)
+
+/** Undoes [toView]. */
+internal fun Frame.toImage(box: Box) = convert(box, Coordinates2d.VIEW, Coordinates2d.IMAGE_PIXELS)
+
+private fun Frame.convert(box: Box, from: Coordinates2d, to: Coordinates2d): Box {
     val p = FloatArray(4)
-    transformCoordinates2d(Coordinates2d.IMAGE_PIXELS, floatArrayOf(box.left, box.top, box.right, box.bottom), Coordinates2d.VIEW, p)
+    transformCoordinates2d(from, floatArrayOf(box.left, box.top, box.right, box.bottom), to, p)
     return Box(min(p[0], p[2]), min(p[1], p[3]), max(p[0], p[2]), max(p[1], p[3]))
 }

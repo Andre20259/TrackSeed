@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,6 +56,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -67,18 +70,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.Frame
 import com.google.ar.core.TrackingFailureReason
 import ei.ulo.trackseedmobile.TrackSeedApplication
 import ei.ulo.trackseedmobile.ar.ArTracker
 import ei.ulo.trackseedmobile.ar.ArView
+import ei.ulo.trackseedmobile.ar.CarClassifier
+import ei.ulo.trackseedmobile.ar.CarGuess
 import ei.ulo.trackseedmobile.ar.ConeDetector
 import ei.ulo.trackseedmobile.ar.Detection
 import ei.ulo.trackseedmobile.ar.Marker
 import ei.ulo.trackseedmobile.ar.MarkerNote
 import ei.ulo.trackseedmobile.ar.Spot
 import ei.ulo.trackseedmobile.ar.coneCentre
+import ei.ulo.trackseedmobile.ar.cutOut
 import ei.ulo.trackseedmobile.ar.nearby
 import ei.ulo.trackseedmobile.data.ActiveSession
+import ei.ulo.trackseedmobile.data.Box as PixelBox
 import ei.ulo.trackseedmobile.data.Cone
 import ei.ulo.trackseedmobile.data.ConeCheck
 import ei.ulo.trackseedmobile.data.ConeColor
@@ -107,6 +115,8 @@ import io.github.sceneview.rememberMaterialLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -137,6 +147,13 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
     var useDot by remember { mutableStateOf(false) } // measure with the dot although the model sees the cone
     var showMap by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    var finishedAt by remember { mutableStateOf<Instant?>(null) } // while the car that runs is asked for
+    var identifying by remember { mutableStateOf(false) }
+    var photoWanted by remember { mutableStateOf(false) }
+    var carView by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var carFrame by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var guess by remember { mutableStateOf<CarGuess?>(null) }
+    var choosing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     var lost by remember { mutableStateOf<TrackingFailureReason?>(null) }
 
@@ -177,7 +194,11 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
         root.keepScreenOn = true // the phone must not sleep on the way to the next cone
         onDispose { root.keepScreenOn = false }
     }
-    BackHandler { if (showMap) showMap = false else if (tracker.realigning) tracker.realign(false) else leaving = true }
+    fun stopIdentifying() {
+        identifying = false
+        photoWanted = false
+    }
+    BackHandler { if (showMap) showMap = false else if (finishedAt != null) { stopIdentifying(); finishedAt = null } else if (tracker.realigning) tracker.realign(false) else leaving = true }
 
     val scope = rememberCoroutineScope()
     fun place(cone: Cone, check: ConeCheck, at: Vec2) {
@@ -191,6 +212,24 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
         }
     }
 
+    /** Reads the car from the part of the camera image inside the frame on the screen. */
+    fun identify(frame: Frame) {
+        val area = carFrame?.takeIf { it.isAttached }?.let { carView?.localBoundingBoxOf(it) } ?: return
+        try {
+            val picture = cutOut(frame, PixelBox(area.left, area.top, area.right, area.bottom)) ?: return // the next frame will have one
+            photoWanted = false
+            scope.launch {
+                val answer = withContext(Dispatchers.Default) { runCatching { CarClassifier(app.assets).use { it.classify(picture) } } }
+                if (!identifying) return@launch // the placer went back or chose by hand meanwhile
+                identifying = false
+                answer.onSuccess { guess = it; choosing = true }.onFailure { failure = "Can't identify the car: ${it.message ?: it}" }
+            }
+        } catch (e: Exception) {
+            stopIdentifying()
+            failure = "Can't identify the car: ${e.message ?: e}"
+        }
+    }
+
     CameraPermissionGate {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             val engine = rememberEngine()
@@ -199,7 +238,7 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
             val paints = remember(materials) { MarkPaints(materials) }
             val spot = target?.let { detector?.spots?.get(it.id) }?.takeIf { !useDot }
             ARSceneView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().onGloballyPositioned { carView = it },
                 engine = engine,
                 materialLoader = materials,
                 cameraNode = cameraNode,
@@ -208,13 +247,14 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                 onSessionFailed = { failure = it.message ?: it.toString() },
                 onSessionUpdated = { s, frame ->
                     tracker.onFrame(s, frame)
-                    if (!showMap) detector?.onFrame(frame, app.live.state.value.session?.cones.orEmpty()) { tracker.groundView(frame) }
+                    if (photoWanted) identify(frame)
+                    if (!showMap && finishedAt == null) detector?.onFrame(frame, app.live.state.value.session?.cones.orEmpty()) { tracker.groundView(frame) }
                 },
                 onTrackingFailureChanged = { lost = it },
             ) {
                 val alignment = tracker.alignment
                 val camera = tracker.view.camera
-                if (started && alignment != null && camera != null) nearby(cones, camera).forEach { cone ->
+                if (started && finishedAt == null && alignment != null && camera != null) nearby(cones, camera).forEach { cone ->
                     key(cone.id) {
                         val place = Vec2(cone.x, cone.y)
                         val g = alignment.toGround(place)
@@ -228,16 +268,17 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                 }
             }
 
-            detector?.let { SeenCones(it.seen, it.spots, session.takeIf { started }) }
+            if (finishedAt == null) detector?.let { SeenCones(it.seen, it.spots, session.takeIf { started }) }
 
-            val placing = started && !tracker.realigning
+            val placing = started && !tracker.realigning && finishedAt == null
             if (placing && result == null && target != null && spot == null) Aim(Modifier.align(Alignment.Center))
-            if (!placing) ScanFrame(Modifier.align(Alignment.Center).size(240.dp))
+            if (!placing && finishedAt == null) ScanFrame(Modifier.align(Alignment.Center).size(240.dp))
 
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.statusBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     CameraHeader(
                         when {
+                            finishedAt != null -> "Which car runs today?"
                             !started -> "Align the track"
                             tracker.realigning -> "Realign"
                             target != null && result == null -> "Cone ${target.id} · ${target.color.label}"
@@ -247,9 +288,9 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                     )
                     noAr?.let { NoticeCard(it) }
                     (failure ?: live.problem)?.let { NoticeCard(it, "OK") { failure = null; app.live.dismissProblem() } }
-                    lost?.let { NoticeCard(trackingText(it)) }
-                    if (tracker.doubtful && lost == null) NoticeCard("The phone lost its position, so the cones may have shifted. Look at a marker before you place the next one.")
-                    tracker.note?.let { note ->
+                    if (finishedAt == null) lost?.let { NoticeCard(trackingText(it)) }
+                    if (tracker.doubtful && lost == null && finishedAt == null) NoticeCard("The phone lost its position, so the cones may have shifted. Look at a marker before you place the next one.")
+                    if (finishedAt == null) tracker.note?.let { note ->
                         when (note.result) {
                             MarkerNote.Result.TooFarOff ->
                                 NoticeCard("Marker ${note.marker} is ${cm(note.meters)} from where it was. If nobody moved it, press Realign and scan it.")
@@ -262,15 +303,21 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                         }
                     }
                     detector?.failure?.let { NoticeCard(it) }
-                    detector?.millis?.let {
+                    if (finishedAt == null) detector?.millis?.let {
                         Pill("${detector.seen.size} cones seen · $it ms", MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface)
                     }
                     if (placing && result == null && target != null) {
                         Guide(target, tracker.view, showArrow = app.settings.arrow)
                     }
                 }
-                CameraSheet(step = listOf(session.ended, started, tracker.realigning, target == null)) {
+                if (finishedAt != null) CarFrame(Modifier.weight(1f)) { carFrame = it }
+                CameraSheet(step = listOf(finishedAt != null, session.ended, started, tracker.realigning, target == null)) {
                     when {
+                        finishedAt != null -> CarSheet(
+                            identifying,
+                            onIdentify = { identifying = true; photoWanted = true },
+                            onByHand = { stopIdentifying(); guess = null; choosing = true },
+                        )
                         session.ended -> {
                             SheetStatus(Icons.Filled.CheckCircle, "Session ended", "It was ended in the dashboard.")
                             BigButton("Continue") { showMap = true }
@@ -294,7 +341,7 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                             BigButton("See progress") { showMap = true }
                         }
                     }
-                    if (!tracker.realigning && !session.ended) {
+                    if (!tracker.realigning && !session.ended && finishedAt == null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             SmallButton("Map · Finish", Modifier.weight(1f)) { showMap = true }
                             if (started) SmallButton("Realign", Modifier.weight(1f)) { tracker.realign(true) }
@@ -312,8 +359,16 @@ fun PlaceScreen(app: TrackSeedApplication, onLeave: () -> Unit, onFinished: (ses
                 placer = tracker.view.camera,
                 onBack = { showMap = false },
                 onGoTo = { cone -> targetId = cone.id; resultId = null; showMap = false },
-                onFinish = { car, at -> app.live.finish(car, at)?.let(onFinished) },
+                onFinish = { finishedAt = Instant.now(); showMap = false },
             )
+            finishedAt?.let { at ->
+                if (choosing) CarDialog(
+                    guess,
+                    missing = if (session.ended) 0 else cones.size - session.done,
+                    onBack = { choosing = false },
+                    onFinish = { car -> app.live.finish(car, at)?.let(onFinished) },
+                )
+            }
         }
     }
 
@@ -471,6 +526,26 @@ private fun SeenCones(cones: List<Detection>, spots: Map<Int, Spot>, session: Ac
             drawText(label, topLeft = above)
         }
     }
+}
+
+/** Where the car has to be: only this part of the picture is identified, because the model fails on small cars. */
+@Composable
+private fun CarFrame(modifier: Modifier, onPlaced: (LayoutCoordinates) -> Unit) {
+    Box(modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.aspectRatio(4 / 3f).onGloballyPositioned(onPlaced), contentAlignment = Alignment.TopCenter) {
+            ScanFrame(Modifier.fillMaxSize())
+            Box(Modifier.padding(top = 12.dp)) {
+                Pill("Fit the car in here", MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ColumnScope.CarSheet(identifying: Boolean, onIdentify: () -> Unit, onByHand: () -> Unit) {
+    SheetStatus(Icons.Outlined.CenterFocusStrong, "Point the camera at the car", "It should fill most of the frame")
+    BigButton(if (identifying) "Identifying…" else "Identify the car", enabled = !identifying, onClick = onIdentify)
+    TextButton(onClick = onByHand) { Text("Choose by hand") }
 }
 
 /** The dot to aim with: the middle of the screen. */

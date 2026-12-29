@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ei.ulo.trackseedmobile.TrackSeedApplication
+import ei.ulo.trackseedmobile.ar.CarGuess
 import ei.ulo.trackseedmobile.data.CARS
 import ei.ulo.trackseedmobile.data.Cone
 import ei.ulo.trackseedmobile.data.ConeColor
@@ -66,7 +67,6 @@ import ei.ulo.trackseedmobile.ui.components.BackTopBar
 import ei.ulo.trackseedmobile.ui.components.NoticeCard
 import ei.ulo.trackseedmobile.ui.components.StatCard
 import ei.ulo.trackseedmobile.ui.components.TrackMap
-import java.time.Instant
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -206,7 +206,7 @@ fun TrackDetailScreen(app: TrackSeedApplication, id: String, onBack: () -> Unit,
     }
 }
 
-// 08 Live progress, over the camera. Finishing asks for the car that runs.
+// 08 Live progress, over the camera.
 @Composable
 fun ProgressPanel(
     live: LiveSession.State,
@@ -214,11 +214,10 @@ fun ProgressPanel(
     placer: Vec2?,
     onBack: () -> Unit,
     onGoTo: (Cone) -> Unit,
-    onFinish: (car: String, at: Instant) -> Unit,
+    onFinish: () -> Unit,
 ) {
     val session = live.session ?: return
     val c = MaterialTheme.colorScheme
-    var finishedAt by remember { mutableStateOf<Instant?>(null) }
     val left = session.cones.size - session.done
     DetailScaffold(session.trackName, "Progress · ${connectionText(live)}", onBack) {
         ElevatedCard(Modifier.fillMaxWidth()) {
@@ -251,34 +250,39 @@ fun ProgressPanel(
                 )
             }
         }
-        BigButton("Finish track") { finishedAt = Instant.now() }
+        BigButton("Finish track", onClick = onFinish)
     }
+}
 
-    finishedAt?.let { at ->
-        // shortcut: the car is picked by hand until the car classifier (CarNet) exists.
-        var car by rememberSaveable { mutableStateOf(CARS.first()) }
-        AlertDialog(
-            onDismissRequest = { finishedAt = null },
-            title = { Text("Which car runs today?") },
-            text = {
-                Column {
-                    CARS.forEach { option ->
-                        Row(
-                            Modifier.fillMaxWidth().selectable(selected = option == car, role = Role.RadioButton) { car = option }.padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = option == car, onClick = null)
-                            Spacer(Modifier.width(12.dp))
-                            Text(option, style = MaterialTheme.typography.titleMedium)
-                        }
+/** Which car runs: [guess] is what the camera saw, null when the placer chose to pick by hand. */
+@Composable
+internal fun CarDialog(guess: CarGuess?, missing: Int, onBack: () -> Unit, onFinish: (car: String) -> Unit) {
+    var car by remember { mutableStateOf(guess?.name) }
+    AlertDialog(
+        onDismissRequest = onBack,
+        title = { Text(if (guess != null && guess.name == null) "Not sure" else "Which car runs today?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (guess != null) Text(
+                    if (guess.name != null) "The camera sees ${guess.name} (${(guess.confidence * 100).roundToInt()}%). Change it if that is wrong."
+                    else "The camera can't tell which car this is. Choose it, or go back and fill the frame with the car.",
+                )
+                CARS.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected = option == car, role = Role.RadioButton) { car = option }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = option == car, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(option, style = MaterialTheme.typography.titleMedium)
                     }
-                    if (left > 0 && !session.ended) Text("$left cones were not placed. They are recorded as missing.", color = c.error)
                 }
-            },
-            confirmButton = { TextButton(onClick = { onFinish(car, at) }) { Text("Finish") } },
-            dismissButton = { TextButton(onClick = { finishedAt = null }) { Text("Cancel") } },
-        )
-    }
+                if (missing > 0) Text("$missing cones were not placed. They are recorded as missing.", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = { TextButton(enabled = car != null, onClick = { car?.let(onFinish) }) { Text("Finish") } },
+        dismissButton = { TextButton(onClick = onBack) { Text("Back") } },
+    )
 }
 
 private fun problemText(cone: Cone) = when (cone.state) {

@@ -13,7 +13,7 @@ Setting out an FS track today takes several people, a tape measure, and trigonom
 
 ## Status
 
-Prototype without the vision models. Upload a track, set it out with the app, follow it live in the dashboard, and read the session report. The placer confirms each cone and picks the car by hand; the on-device models will replace those two taps (`ConeCheck` in the app's `data/LiveSession.kt`).
+Prototype. Upload a track, set it out with the app, follow it live in the dashboard, and read the session report. On the phone, one model finds the cones and another names the car when the track is finished; the placer confirms both, and can always choose by hand.
 
 Placing cones needs an [ARCore phone](https://developers.google.com/ar/devices). It has not been tried in the field yet: see `docs/validation/`.
 
@@ -85,6 +85,7 @@ Compile `docs/LaTeX_paper/main.tex` with pdfLaTeX and BibTeX. See `docs/LaTeX_pa
 - **Android app:** AR alignment and guidance, manual cone confirmation, offline queue, pictures for training.
 - **Backend:** REST API, WebSocket sync, and the digital twin database.
 - **Web dashboard:** a live 2D digital twin, a track editor, and session reports.
-- **Still to come:** the cone and car models on the phone (LiteRT), and the repository that updates them.
+- **Models on the phone (LiteRT):** `cones.tflite` finds the cones, `car_classifier.tflite` names the car.
+- **Still to come:** the repository that updates the models.
 
-The server is the only writer of the twin. The phone sends `cone_confirmed` messages over WebSocket and queues them while it is offline. The server broadcasts `snapshot`, `cone_upserted`, and `cone_removed` messages to every client. Both vision models will run on the phone with LiteRT.
+The server is the only writer of the twin. The phone sends `cone_confirmed` messages over WebSocket and queues them while it is offline. The server broadcasts `snapshot`, `cone_upserted`, and `cone_removed` messages to every client. Both vision models run on the phone with LiteRT.
