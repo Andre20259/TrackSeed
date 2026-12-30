@@ -1,0 +1,101 @@
+% Author Name: José Areia 
+% Author Contact: jose.apareia@gmail.com
+% Version: see \TemplateVersion below (based on IPLeiria Thesis 2.2.13)
+% Public Repository: https://github.com/mfrade/ULO-thesis
+% Getting Help: https://github.com/mfrade/ULO-thesis/issues
+% Forked From: https://github.com/joseareia/ipleiria-thesis
+
+% To compile on https://prism.openai.com
+% !TEX program = lualatex
+
+%%% Template Version %%%
+% Must be defined before \documentclass: the class also uses it.
+\newcommand{\TemplateVersion}{2.0.2}
+
+%%% Document Options %%%
+\documentclass[
+    % language=portuguese,
+    language=english,
+    school=estg,
+    docstage=working,
+    %docstage=final,
+    media=paper,
+    bookprint=false,
+    linkcolor=red!45!black,
+    chapterstyle=classic,
+    coverstyle=bw,
+    aiacknowledgement=true,
+    listprefix=false
+]{ULOThesis} % Refer to the Wiki for a list of available options.
+
+%%% Document Version %%%
+\DocumentVersion{0.1.0} % Required only if the 'docstage' is set to 'working'.
+
+%%% Document Metadata %%%
+\input{Metadata/Metadata}
+
+%%% Loading of Glossary and Acronyms %%%
+\makeglossaries
+\loadglsentries{Matter/05-Glossary}
+\loadglsentries[\acronymtype]{Matter/06-Acronyms}
+\loadglsentries[\symboltype]{Matter/07-Symbols}
+
+\begin{document}
+
+%%% Front Matter %%%
+\include{Matter/00-Cover}
+\include{Matter/01-Front-Page}
+
+%%% Copyright Statement %%%
+\include{Matter/02-Copyright}
+
+%%% Roman Numeration %%%
+\pagenumbering{roman}
+
+%%% Not in the required structure: uncomment to add them %%%
+% \include{Matter/03-Acknowledgements}
+% \include{Chapters/00-Abstract}
+
+%%% Table of Contents, List of Figures and List of Tables %%%
+\bookmarktocentry\tableofcontents
+\listoffigures
+\listoftables
+
+%%% Print: Glossary and Acronyms (uncomment each one when it has entries) %%%
+% \glossarytoc\printnormalglossary
+% \acronymtoc\printacronymglossary
+% \symboltoc\printsymbolglossary
+
+%%% Arabic Numeration %%%
+\pagenumbering{arabic}
+
+%%% Chapters %%%
+\include{Chapters/01-Introduction}
+\include{Chapters/02-State-of-the-Art}
+\include{Chapters/03-Requirements-Architecture}
+\include{Chapters/04-Prototype}
+\include{Chapters/05-Tests-Results}
+\include{Chapters/06-Conclusion}
+
+%%% Declaration of AI Use %%%
+\include{Matter/04-AI}
+
+%%% Bibliography %%%
+\ifthenelse{\equal{\LanguageOption}{portuguese}}{%
+    \renewcommand{\refname}{Referências}
+}{%
+    \renewcommand{\refname}{References}
+}
+\printbibliography[title={\refname},heading=bibintoc]
+
+%%% Appendices: Work that *YOU* Developed %%%
+% \appendix
+% \input{Matter/08-Appendices}
+
+%%% Annexes: Work that *YOU DID NOT* Develop %%%
+% \input{Matter/09-Annexes}
+
+%%% Back Page %%%
+\input{Matter/10-Back-Page}
+
+\end{document}
